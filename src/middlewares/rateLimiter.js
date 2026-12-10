@@ -21,6 +21,21 @@ function createRateLimitHandler(message) {
   };
 }
 
+function createApiRateLimiter({
+  windowMs = 60 * 1000,
+  limit = 300,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: createRateLimitHandler(
+      'Terlalu banyak permintaan dalam waktu singkat, silakan coba lagi sebentar lagi',
+    ),
+  });
+}
+
 function createLoginRateLimiter({
   windowMs = 15 * 60 * 1000,
   limit = 10,
@@ -55,6 +70,7 @@ function createAiRateLimiter({
 }
 
 module.exports = {
+  createApiRateLimiter,
   createLoginRateLimiter,
   createAiRateLimiter,
 };

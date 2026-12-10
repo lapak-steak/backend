@@ -23,6 +23,7 @@ function getPool() {
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
+      query_timeout: 20000,
       ssl: shouldUseSsl(env.databaseUrl) ? { rejectUnauthorized: false } : false,
     });
 
@@ -49,6 +50,29 @@ async function checkDatabaseHealth() {
   }
 }
 
+async function cleanupExpiredRecords(targetPool = getPool()) {
+  if (!targetPool) {
+    return {
+      skipped: true,
+      deletedIdempotencyKeys: 0,
+      deletedAuthTokens: 0,
+    };
+  }
+
+  const idempotencyRes = await targetPool.query(
+    'DELETE FROM idempotency_keys WHERE expires_at <= NOW()',
+  );
+  const authRes = await targetPool.query(
+    "DELETE FROM authentications WHERE expires_at <= NOW() OR revoked_at <= NOW() - INTERVAL '7 days'",
+  );
+
+  return {
+    skipped: false,
+    deletedIdempotencyKeys: idempotencyRes.rowCount || 0,
+    deletedAuthTokens: authRes.rowCount || 0,
+  };
+}
+
 async function closeDatabase() {
   if (pool) {
     await pool.end();
@@ -59,5 +83,6 @@ async function closeDatabase() {
 module.exports = {
   getPool,
   checkDatabaseHealth,
+  cleanupExpiredRecords,
   closeDatabase,
 };

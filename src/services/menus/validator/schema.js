@@ -1,4 +1,33 @@
-﻿const Joi = require('joi');
+const Joi = require('joi');
+
+const LOCAL_MENU_IMAGE_REGEX = /^\/menu\/[\w-]+\.(?:jpe?g|png|webp)$/i;
+
+function validateMenuImageUrl(value, helpers) {
+  if (value === null || value === undefined || value === '') {
+    return value;
+  }
+
+  if (LOCAL_MENU_IMAGE_REGEX.test(value)) {
+    return value;
+  }
+
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.hostname) {
+        return value;
+      }
+    } catch {
+      return helpers.message(
+        'image_url harus berupa URL http(s) yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
+      );
+    }
+  }
+
+  return helpers.message(
+    'image_url harus berupa URL http(s) yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
+  );
+}
 
 const menuIdParamSchema = Joi.object({
   id: Joi.string().uuid().required(),
@@ -19,7 +48,13 @@ const menuBodySchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required(),
   category: Joi.string().trim().max(50).empty('').allow(null).default(null),
   price: Joi.number().min(0).max(9999999999).required(),
-  image_url: Joi.string().trim().max(255).empty('').allow(null).default(null),
+  image_url: Joi.string()
+    .trim()
+    .max(255)
+    .empty('')
+    .allow(null)
+    .custom(validateMenuImageUrl)
+    .default(null),
   options: Joi.array().items(menuOptionSchema).max(10).allow(null).default(null),
 });
 
