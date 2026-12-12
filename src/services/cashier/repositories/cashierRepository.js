@@ -155,6 +155,22 @@ async function findAll({
   };
 }
 
+const NO_ICE_TEMPERATURES = new Set(['normal', 'hot', 'panas', 'hangat', 'tanpa es']);
+
+function shouldSkipRecipeIngredient(recipe, selectedOptions) {
+  const ingredientName = String(recipe?.ingredient_name || '').trim().toLowerCase();
+  if (ingredientName !== 'es batu') {
+    return false;
+  }
+
+  const rawTemp = selectedOptions?.temperature;
+  if (typeof rawTemp !== 'string') {
+    return false;
+  }
+
+  return NO_ICE_TEMPERATURES.has(rawTemp.trim().toLowerCase());
+}
+
 function buildFinanceDescription(preparedItems, serviceType, tableLabel) {
   const summaryParts = preparedItems.map((item) => `${item.portions}x ${item.menuName}`);
   const locationTag =
@@ -252,6 +268,10 @@ async function createTransaction({
     for (const item of preparedItems) {
       const menuRecipes = recipesByMenu.get(item.menuId) || [];
       for (const recipe of menuRecipes) {
+        if (shouldSkipRecipeIngredient(recipe, item.selectedOptions)) {
+          continue;
+        }
+
         if (!recipe.ingredient_is_active) {
           throw new ConflictError(
             `Bahan baku ${recipe.ingredient_name} pada resep ${item.menuName} sedang nonaktif`,
@@ -446,6 +466,7 @@ async function createTransaction({
 }
 
 module.exports = {
+  shouldSkipRecipeIngredient,
   findAll,
   createTransaction,
 };

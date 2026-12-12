@@ -36,6 +36,13 @@ function resolveDefaultPeriod({ startDate, endDate }) {
   };
 }
 
+function formatRupiahDisplay(value) {
+  const formatted = formatMoney(value) || '0.00';
+  const [intPart, decPart] = formatted.split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return decPart && decPart !== '00' ? `Rp${grouped},${decPart}` : `Rp${grouped}`;
+}
+
 function formatActivitySummary(row) {
   if (row.activity_type === 'stock_mutation') {
     const qty = formatDecimal(row.amount_value, 3);
@@ -49,11 +56,11 @@ function formatActivitySummary(row) {
   }
 
   if (row.activity_type === 'cashier_transaction') {
-    return `Pesanan kasir Rp${formatMoney(row.amount_value)}`;
+    return `Pesanan kasir ${formatRupiahDisplay(row.amount_value)}`;
   }
 
   const financePrefix = row.sub_type === 'income' ? 'Pemasukan' : 'Pengeluaran';
-  return `${financePrefix} Rp${formatMoney(row.amount_value)} — ${row.item_label}`;
+  return `${financePrefix} ${formatRupiahDisplay(row.amount_value)} — ${row.item_label}`;
 }
 
 async function getSummary({ startDate, endDate } = {}) {
@@ -210,6 +217,8 @@ async function getAnalytics({ startDate, endDate, ingredientId } = {}) {
 }
 
 module.exports = {
+  formatRupiahDisplay,
+  formatActivitySummary,
   getSummary,
   getAnalytics,
 };
