@@ -2,7 +2,7 @@
 
 Backend REST API untuk proyek capstone **Asah 2026 — Tim A26-CS033**, mitra UMKM **Lapak Steak** (Kota Mataram, NTB).
 
-Status saat ini: **Seluruh 29 path OpenAPI (Fase A–I + Hardening 3 View XAI + Upload Foto Menu ke Supabase Storage) aktif di `main`** (`npm run lint` 0/0, **`61/61` tes otomatis lulus**, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
+Status saat ini: **Seluruh 29 path OpenAPI (Fase A–I + Hardening 3 View XAI + Upload Foto Menu ke Supabase Storage) aktif di `main`** (`npm run lint` 0/0, **`79/79` tes otomatis lulus**, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
 
 ## Arsitektur 4 Layanan
 
@@ -42,6 +42,15 @@ npm run dev
 
 - Server default berjalan di `http://localhost:3000`.
 - Dokumentasi interaktif **Scalar API Reference** tersedia di **`http://localhost:3000/api/v1/docs`** (`GET /api/v1/openapi.yaml` untuk file YAML mentah).
+
+## Menjalankan dengan Docker
+
+Image produksi berbasis `node:24-alpine` (*non-root* `USER node`, `npm ci --omit=dev`, dan `HEALTHCHECK` pada `GET /health`):
+
+~~~bash
+docker build -t lapak-steak-backend .
+docker run --rm --env-file .env -p 3000:3000 lapak-steak-backend
+~~~
 
 ## Daftar Script
 

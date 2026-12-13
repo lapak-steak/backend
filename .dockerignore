@@ -1,0 +1,17 @@
+.git
+.gitignore
+.github
+.env
+.env.*
+node_modules
+npm-debug.log*
+test
+coverage
+uploads
+*.md
+docs/erd.md
+docs/erd.drawio
+docs/internal-ai-contract.md
+eslint.config.js
+.DS_Store
+Thumbs.db
