@@ -2986,6 +2986,10 @@ components:
         created_by:
           type: string
           format: uuid
+        created_by_name:
+          type: string
+          nullable: true
+          example: Yulia Agustin
         created_at:
           type: string
           format: date-time

@@ -52,6 +52,7 @@ npm run dev
 | `npm run migrate:up` | Menjalankan migrasi skema PostgreSQL ke versi terbaru via `DIRECT_URL` (`5432`) |
 | `npm run migrate:down` | Mengembalikan (*rollback*) 1 langkah migrasi terakhir |
 | `npm run seed` | Mengisi data awal secara idempoten (45 bahan, 16 menu, 134 resep BOM, 50 batch awal) |
+| `npm run user:reset-password` | *Runbook* CLI admin untuk mereset kata sandi akun (`bcrypt` + cabut seluruh sesi aktif) |
 | `npm run lint` | Audit ESLint (wajib `0 error`, `0 warning`) |
 | `npm test` | Menjalankan seluruh suite tes otomatis CI-safe (`node --test` + `supertest`) |
 | `npm run test:watch` | Menjalankan pengujian otomatis dalam mode *watch* |
@@ -64,6 +65,17 @@ npm run dev
 | `staff` (Karyawan) | `budi` | `LapakSteak123!` *(override via `SEED_STAFF_PASSWORD`)* | Seluruh operasional harian (Kasir, Menu/Resep, Bahan, Stok FIFO, Prediksi/XAI, OCR, Keuangan *append-only*, Panduan); manajemen akun `/api/v1/users` tetap `403 Forbidden` (`LOGIN-02`) |
 
 Tidak ada registrasi publik: akun `owner` dibuat via seed, akun `staff` dikelola oleh `owner`.
+
+### Runbook Pemulihan Kata Sandi (CLI Admin)
+
+- **Staf lupa kata sandi:** Diatur ulang langsung oleh `owner` melalui halaman **Pengguna** (`PATCH /api/v1/users/{id}`); backend otomatis mencabut seluruh refresh token aktif staf tersebut.
+- **Pemilik (`owner`) lupa kata sandi (darurat pada deployment gratis `$0`):** Admin/pengembang menjalankan skrip resmi berikut dari lingkungan yang memiliki akses `DATABASE_URL` (skrip meminta input sandi tersembunyi, menolak flag `--password` plaintext, menyimpan hash `bcrypt` cost 10, dan mencabut seluruh sesi aktif dalam 1 transaksi atomik):
+
+~~~bash
+npm run user:reset-password -- --username=yulia
+~~~
+
+Setelah login menggunakan sandi sementara, pemilik segera mengganti kata sandi pribadinya lewat halaman **Pengguna**. Kolom `users.email` (`UNIQUE`) sudah disiapkan di ERD v1.3 untuk integrasi OTP Email (*HTTPS Email API + custom domain*) pada versi pasca-MVP.
 
 ## Ringkasan 29 Path OpenAPI & Dokumen Kontrak
 

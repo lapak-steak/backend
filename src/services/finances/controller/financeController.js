@@ -1,4 +1,4 @@
-﻿const { sendSuccess } = require('../../../utils/response');
+const { sendSuccess } = require('../../../utils/response');
 const financeRepository = require('../repositories/financeRepository');
 
 function createFinanceController({ repository = financeRepository } = {}) {
@@ -60,6 +60,7 @@ function createFinanceController({ repository = financeRepository } = {}) {
       counterparty,
       recordedAt,
       userId: req.user.id,
+      actorName: req.user.full_name || null,
     });
 
     return sendSuccess(res, {

@@ -1,13 +1,13 @@
-﻿const { getPool } = require('../../../config/database');
+const { getPool } = require('../../../config/database');
 const env = require('../../../config/env');
 const { formatMoney } = require('../../../utils/units');
 const { witaEndExclusiveIso, witaStartOfDayIso } = require('../../../utils/expiry');
 
 const FINANCE_ORDER_BY_MAP = Object.freeze({
-  'recorded_at:desc': 'recorded_at DESC, id DESC',
-  'recorded_at:asc': 'recorded_at ASC, id ASC',
-  'amount:desc': 'amount DESC, recorded_at DESC, id DESC',
-  'amount:asc': 'amount ASC, recorded_at DESC, id DESC',
+  'recorded_at:desc': 'fr.recorded_at DESC, fr.id DESC',
+  'recorded_at:asc': 'fr.recorded_at ASC, fr.id ASC',
+  'amount:desc': 'fr.amount DESC, fr.recorded_at DESC, fr.id DESC',
+  'amount:asc': 'fr.amount ASC, fr.recorded_at DESC, fr.id DESC',
 });
 
 function requirePool() {
@@ -18,7 +18,7 @@ function requirePool() {
   return pool;
 }
 
-function formatFinanceRow(row) {
+function formatFinanceRow(row, fallbackActorName = null) {
   return {
     id: row.id,
     type: row.type,
@@ -32,6 +32,7 @@ function formatFinanceRow(row) {
     reference_id: row.reference_id,
     recorded_at: row.recorded_at,
     created_by: row.created_by,
+    created_by_name: row.created_by_name ?? fallbackActorName ?? null,
     created_at: row.created_at,
   };
 }
@@ -52,27 +53,27 @@ async function findAll({
 
   if (startDate) {
     params.push(witaStartOfDayIso(startDate));
-    conditions.push(`recorded_at >= $${params.length}::timestamptz`);
+    conditions.push(`fr.recorded_at >= $${params.length}::timestamptz`);
   }
 
   if (endDate) {
     params.push(witaEndExclusiveIso(endDate));
-    conditions.push(`recorded_at < $${params.length}::timestamptz`);
+    conditions.push(`fr.recorded_at < $${params.length}::timestamptz`);
   }
 
   if (type) {
     params.push(type);
-    conditions.push(`type = $${params.length}`);
+    conditions.push(`fr.type = $${params.length}`);
   }
 
   if (category) {
     params.push(category);
-    conditions.push(`LOWER(category) = LOWER($${params.length})`);
+    conditions.push(`LOWER(fr.category) = LOWER($${params.length})`);
   }
 
   if (source) {
     params.push(source);
-    conditions.push(`source = $${params.length}`);
+    conditions.push(`fr.source = $${params.length}`);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -80,7 +81,7 @@ async function findAll({
 
   const countResult = await pool.query(
     `SELECT COUNT(*)::int AS total
-     FROM financial_records
+     FROM financial_records fr
      ${whereClause}`,
     params,
   );
@@ -93,9 +94,12 @@ async function findAll({
 
   const { rows } = await pool.query(
     `SELECT
-       id, type, category, amount, description, payment_method, counterparty,
-       source, reference_type, reference_id, recorded_at, created_by, created_at
-     FROM financial_records
+       fr.id, fr.type, fr.category, fr.amount, fr.description, fr.payment_method, fr.counterparty,
+       fr.source, fr.reference_type, fr.reference_id, fr.recorded_at, fr.created_by,
+       u.full_name AS created_by_name,
+       fr.created_at
+     FROM financial_records fr
+     LEFT JOIN users u ON u.id = fr.created_by
      ${whereClause}
      ORDER BY ${orderBy}
      LIMIT ${limitParam} OFFSET ${offsetParam}`,
@@ -103,7 +107,7 @@ async function findAll({
   );
 
   return {
-    records: rows.map(formatFinanceRow),
+    records: rows.map((row) => formatFinanceRow(row)),
     total,
   };
 }
@@ -117,6 +121,7 @@ async function createRecord({
   counterparty = null,
   recordedAt,
   userId,
+  actorName = null,
 }) {
   const pool = requirePool();
   const client = await pool.connect();
@@ -154,7 +159,7 @@ async function createRecord({
     );
 
     await client.query('COMMIT');
-    return formatFinanceRow(rows[0]);
+    return formatFinanceRow(rows[0], actorName);
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -203,4 +208,5 @@ module.exports = {
   findAll,
   createRecord,
   getSummary,
+  formatFinanceRow,
 };
