@@ -925,6 +925,44 @@ paths:
                       total_wasted_qty_period:
                         type: string
                         example: '1.250'
+                      total_wasted_value_period:
+                        type: string
+                        description: Estimasi nilai kerugian bahan terbuang dalam Rupiah (memakai harga beli batch atau harga acuan bahan)
+                        example: '45000.00'
+                      waste_rate_pct:
+                        type: number
+                        description: Persentase porsi bahan terbuang terhadap total (terpakai + terbuang) pada periode
+                        example: 8.5
+                      total_portions_sold_period:
+                        type: integer
+                        description: Total porsi menu terjual di kasir pada periode
+                        example: 420
+                      total_transactions_period:
+                        type: integer
+                        description: Total transaksi kasir pada periode
+                        example: 118
+                      top_menus:
+                        type: array
+                        description: 5 menu terlaris pada periode (berdasarkan porsi terjual)
+                        items:
+                          type: object
+                          properties:
+                            menu_id:
+                              type: string
+                              format: uuid
+                            menu_name:
+                              type: string
+                              example: Chicken Steak Single BBQ
+                            category:
+                              type: string
+                              nullable: true
+                              example: Makanan
+                            total_portions:
+                              type: integer
+                              example: 95
+                            total_revenue:
+                              type: string
+                              example: '1900000.00'
                       recent_activities:
                         type: array
                         description: Diturunkan dari kolom audit `created_by` & `created_at` (tanpa tabel log terpisah)

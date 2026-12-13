@@ -10,6 +10,7 @@ const { createApp } = require('../src/app');
 const { createAuthenticate } = require('../src/middlewares/auth');
 const { signAccessToken } = require('../src/utils/jwt');
 const { DS_TOKEN_AUDIENCE, DS_TOKEN_ISSUER } = require('../src/utils/streamlit');
+const { computeWasteRatePct, formatTopMenuRow } = require('../src/services/dashboard/repositories/dashboardRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -31,6 +32,19 @@ function createFakeDashboardRepository() {
         warning_batches_count: 1,
         expired_batches_count: 1,
         total_wasted_qty_period: '0.600',
+        total_wasted_value_period: '24000.00',
+        waste_rate_pct: 16.7,
+        total_portions_sold_period: 120,
+        total_transactions_period: 45,
+        top_menus: [
+          {
+            menu_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+            menu_name: 'Chicken Steak Single BBQ',
+            category: 'Makanan',
+            total_portions: 50,
+            total_revenue: '1000000.00',
+          },
+        ],
         recent_activities: [
           {
             activity_type: 'stock_mutation',
@@ -143,6 +157,12 @@ describe('Dashboard Endpoints (Phase G & H)', () => {
     assert.equal(okRes.body.data.total_active_ingredients, 8);
     assert.equal(okRes.body.data.warning_batches_count, 1);
     assert.equal(okRes.body.data.total_wasted_qty_period, '0.600');
+    assert.equal(okRes.body.data.total_wasted_value_period, '24000.00');
+    assert.equal(okRes.body.data.waste_rate_pct, 16.7);
+    assert.equal(okRes.body.data.total_portions_sold_period, 120);
+    assert.equal(okRes.body.data.total_transactions_period, 45);
+    assert.equal(okRes.body.data.top_menus.length, 1);
+    assert.equal(okRes.body.data.top_menus[0].menu_name, 'Chicken Steak Single BBQ');
     assert.equal(okRes.body.data.recent_activities.length, 1);
     assert.deepEqual(dashboardRepo.calls.summary[0], {
       startDate: '2026-12-01',
@@ -237,5 +257,28 @@ describe('Dashboard Endpoints (Phase G & H)', () => {
     assert.equal(decoded.sub, OWNER_ID);
     assert.equal(decoded.role, 'owner');
     assert.equal(decoded.scope, 'ds:embed');
+  });
+
+  it('Native DS Analytics helpers compute exact waste_rate_pct and format top_menus cleanly', () => {
+    assert.equal(computeWasteRatePct('0', '0'), 0);
+    assert.equal(computeWasteRatePct('0', '5.000'), 0);
+    assert.equal(computeWasteRatePct('1.000', '3.000'), 25);
+    assert.equal(computeWasteRatePct('1.000', '2.000'), 33.3);
+    assert.equal(computeWasteRatePct('2.500', '0'), 100);
+
+    const formatted = formatTopMenuRow({
+      menu_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+      menu_name: 'Burger Lapak Spesial',
+      category: 'Makanan',
+      total_portions: '177',
+      total_revenue: '4425000',
+    });
+    assert.deepEqual(formatted, {
+      menu_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+      menu_name: 'Burger Lapak Spesial',
+      category: 'Makanan',
+      total_portions: 177,
+      total_revenue: '4425000.00',
+    });
   });
 });
