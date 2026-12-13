@@ -1,4 +1,4 @@
-﻿const { getPool } = require('../../../config/database');
+const { getPool } = require('../../../config/database');
 const { ConflictError, InvariantError, NotFoundError } = require('../../../exceptions');
 const {
   formatMoney,
@@ -159,16 +159,28 @@ const NO_ICE_TEMPERATURES = new Set(['normal', 'hot', 'panas', 'hangat', 'tanpa 
 
 function shouldSkipRecipeIngredient(recipe, selectedOptions) {
   const ingredientName = String(recipe?.ingredient_name || '').trim().toLowerCase();
-  if (ingredientName !== 'es batu') {
-    return false;
+  if (ingredientName === 'es batu') {
+    const rawTemp = selectedOptions?.temperature;
+    if (typeof rawTemp !== 'string') {
+      return false;
+    }
+    return NO_ICE_TEMPERATURES.has(rawTemp.trim().toLowerCase());
   }
 
-  const rawTemp = selectedOptions?.temperature;
-  if (typeof rawTemp !== 'string') {
-    return false;
+  if (ingredientName === 'kentang') {
+    const rawCarb = selectedOptions?.carb;
+    if (typeof rawCarb !== 'string') {
+      return false;
+    }
+    const normalizedCarb = rawCarb.trim().toLowerCase();
+    return normalizedCarb.includes('nasi') && !normalizedCarb.includes('kentang');
   }
 
-  return NO_ICE_TEMPERATURES.has(rawTemp.trim().toLowerCase());
+  return false;
+}
+
+function getCashierCacheInvalidationScope(mutatedIngredientCount) {
+  return mutatedIngredientCount > 0 ? null : ['xai_finance', 'xai_timeseries'];
 }
 
 function buildFinanceDescription(preparedItems, serviceType, tableLabel) {
@@ -431,7 +443,6 @@ async function createTransaction({
         ],
       );
 
-      await invalidateAiSmartCache(client);
     }
 
     const financeDescription = buildFinanceDescription(
@@ -446,6 +457,11 @@ async function createTransaction({
        )
        VALUES ('income', 'Penjualan Kasir', $1, $2, 'cashier', 'cashier_transaction', $3, $4)`,
       [totalAmount, financeDescription, tx.id, userId],
+    );
+
+    await invalidateAiSmartCache(
+      client,
+      getCashierCacheInvalidationScope(mutIngredientIds.length),
     );
 
     await client.query('COMMIT');
@@ -467,6 +483,7 @@ async function createTransaction({
 
 module.exports = {
   shouldSkipRecipeIngredient,
+  getCashierCacheInvalidationScope,
   findAll,
   createTransaction,
 };
