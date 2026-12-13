@@ -12,6 +12,7 @@ const { createAuthenticate } = require('../src/middlewares/auth');
 const { createIdempotencyMiddleware } = require('../src/middlewares/idempotency');
 const { signAccessToken } = require('../src/utils/jwt');
 const { formatDecimal, formatMoney } = require('../src/utils/units');
+const { assertBaseUnitChangeAllowed } = require('../src/services/ingredients/repositories/ingredientRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -497,5 +498,45 @@ describe('Ingredients Endpoints & Idempotency (Phase G)', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     assert.equal(deleteMissing.statusCode, 404);
     assert.equal(deleteMissing.body.code, 'INGREDIENT_NOT_FOUND');
+  });
+
+  it('assertBaseUnitChangeAllowed blocks unit change (409 BASE_UNIT_LOCKED) when ingredient is in use and allows unused or unchanged unit', async () => {
+    let queryCount = 0;
+    const unusedClient = {
+      async query() {
+        queryCount += 1;
+        return { rows: [{ is_in_use: false }] };
+      },
+    };
+
+    await assertBaseUnitChangeAllowed(unusedClient, {
+      ingredientId: KENTANG_ID,
+      currentBaseUnit: 'kg',
+      nextBaseUnit: 'KG',
+    });
+    assert.equal(queryCount, 0);
+
+    await assertBaseUnitChangeAllowed(unusedClient, {
+      ingredientId: KENTANG_ID,
+      currentBaseUnit: 'kg',
+      nextBaseUnit: 'gram',
+    });
+    assert.equal(queryCount, 1);
+
+    const usedClient = {
+      async query() {
+        return { rows: [{ is_in_use: true }] };
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        assertBaseUnitChangeAllowed(usedClient, {
+          ingredientId: KENTANG_ID,
+          currentBaseUnit: 'kg',
+          nextBaseUnit: 'gram',
+        }),
+      (err) => err.statusCode === 409 && err.code === 'BASE_UNIT_LOCKED',
+    );
   });
 });

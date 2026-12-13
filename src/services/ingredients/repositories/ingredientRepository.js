@@ -257,6 +257,29 @@ async function createIngredient({
   }
 }
 
+async function assertBaseUnitChangeAllowed(client, { ingredientId, currentBaseUnit, nextBaseUnit }) {
+  const currentNorm = String(currentBaseUnit || '').trim().toLowerCase();
+  const nextNorm = String(nextBaseUnit || '').trim().toLowerCase();
+  if (currentNorm === nextNorm) {
+    return;
+  }
+
+  const { rows } = await client.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM stock_batches WHERE ingredient_id = $1)
+       OR EXISTS (SELECT 1 FROM stock_mutations WHERE ingredient_id = $1)
+       OR EXISTS (SELECT 1 FROM menu_recipes WHERE ingredient_id = $1) AS is_in_use`,
+    [ingredientId],
+  );
+
+  if (rows[0]?.is_in_use) {
+    throw new ConflictError(
+      'Satuan dasar tidak dapat diubah karena bahan sudah memiliki riwayat stok atau resep menu',
+      { code: 'BASE_UNIT_LOCKED' },
+    );
+  }
+}
+
 async function updateIngredient({
   id,
   name,
@@ -270,9 +293,28 @@ async function updateIngredient({
   updatedBy,
 }) {
   const pool = requirePool();
+  const client = await pool.connect();
 
   try {
-    const { rows } = await pool.query(
+    await client.query('BEGIN');
+
+    const { rows: existingRows } = await client.query(
+      'SELECT id, base_unit FROM ingredients WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+
+    if (existingRows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    await assertBaseUnitChangeAllowed(client, {
+      ingredientId: id,
+      currentBaseUnit: existingRows[0].base_unit,
+      nextBaseUnit: baseUnit,
+    });
+
+    await client.query(
       `UPDATE ingredients
        SET name = $1,
            category = $2,
@@ -284,8 +326,7 @@ async function updateIngredient({
            default_supplier = $8,
            updated_by = $9,
            updated_at = NOW()
-       WHERE id = $10
-       RETURNING id`,
+       WHERE id = $10`,
       [
         name,
         category,
@@ -300,19 +341,18 @@ async function updateIngredient({
       ],
     );
 
-    if (rows.length === 0) {
-      return null;
-    }
-
-    const updated = await findById(id);
-    await invalidateAiSmartCache(pool, ['prediction', 'xai_recap']);
-    return updated;
+    await invalidateAiSmartCache(client, ['prediction', 'xai_recap']);
+    await client.query('COMMIT');
+    return findById(id);
   } catch (err) {
+    await client.query('ROLLBACK');
     const conflict = mapUniqueViolation(err);
     if (conflict) {
       throw conflict;
     }
     throw err;
+  } finally {
+    client.release();
   }
 }
 
@@ -336,6 +376,7 @@ async function softDeleteIngredient({ id, updatedBy }) {
 }
 
 module.exports = {
+  assertBaseUnitChangeAllowed,
   findAll,
   findById,
   createIngredient,
