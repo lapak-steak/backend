@@ -1,4 +1,4 @@
-﻿const crypto = require('node:crypto');
+const crypto = require('node:crypto');
 const { getPool } = require('../../../config/database');
 const env = require('../../../config/env');
 const {
@@ -14,8 +14,11 @@ const {
   witaEndExclusiveIso,
   witaStartOfDayIso,
 } = require('../../../utils/expiry');
-const { fromMilliUnits, toMilliUnits } = require('../../../utils/units');
+const { formatMoney, fromMilliUnits, toMilliUnits } = require('../../../utils/units');
 const { invalidateAiSmartCache } = require('../../stocks/repositories/stockRepository');
+
+const MAX_OCR_FINANCE_AMOUNT_CENTS = 999999999999n; // NUMERIC(12,2) max: 9,999,999,999.99
+const OCR_FINANCE_CATEGORY = 'Bahan baku';
 
 const AI_HISTORY_ORDER_BY_MAP = Object.freeze({
   'created_at:desc': 'created_at DESC, id DESC',
@@ -37,20 +40,44 @@ function toCents(value) {
       code: 'VALIDATION_ERROR',
     });
   }
-  return Math.round(num * 100);
+  const formatted = formatMoney(num);
+  if (!formatted) {
+    throw new InvariantError('Nilai nominal biaya tidak valid', {
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  return BigInt(formatted.replace('.', ''));
 }
 
 function computeLineExpenseCents(qtyMilli, unitCostCents) {
   const product = BigInt(qtyMilli) * BigInt(unitCostCents);
-  const rounded = (product + 500n) / 1000n;
-  return Number(rounded);
+  return (product + 500n) / 1000n;
+}
+
+function assertValidOcrTotalCents(totalCents) {
+  if (totalCents > MAX_OCR_FINANCE_AMOUNT_CENTS) {
+    throw new InvariantError(
+      'Total biaya belanja struk OCR melebihi batas maksimum nominal keuangan',
+      {
+        code: 'VALIDATION_ERROR',
+        errors: [
+          {
+            field: 'items',
+            message: 'Total biaya (qty x unit_cost) melebihi batas maksimum',
+          },
+        ],
+      },
+    );
+  }
 }
 
 function formatCents(cents) {
-  const absStr = String(Math.abs(cents)).padStart(3, '0');
+  const value = typeof cents === 'bigint' ? cents : BigInt(cents);
+  const isNegative = value < 0n;
+  const absStr = (isNegative ? -value : value).toString().padStart(3, '0');
   const intPart = absStr.slice(0, absStr.length - 2);
   const fracPart = absStr.slice(absStr.length - 2);
-  return cents < 0 ? `-${intPart}.${fracPart}` : `${intPart}.${fracPart}`;
+  return isNegative ? `-${intPart}.${fracPart}` : `${intPart}.${fracPart}`;
 }
 
 function truncateNullable(value, maxLen) {
@@ -737,7 +764,7 @@ async function confirmOcrReceipt({
     const ingredientById = new Map(ingredientRows.map((row) => [row.id, row]));
     const effectiveRecordedAt = recordedAt ? new Date(recordedAt) : new Date();
     const preparedItems = [];
-    let totalExpenseCents = 0;
+    let totalExpenseCents = 0n;
 
     for (const item of items) {
       const ingredient = ingredientById.get(item.ingredient_id);
@@ -764,6 +791,7 @@ async function confirmOcrReceipt({
       const unitCostCents = toCents(item.unit_cost);
       const lineExpenseCents = computeLineExpenseCents(qtyMilli, unitCostCents);
       totalExpenseCents += lineExpenseCents;
+      assertValidOcrTotalCents(totalExpenseCents);
 
       preparedItems.push({
         batchId: crypto.randomUUID(),
@@ -849,7 +877,7 @@ async function confirmOcrReceipt({
     );
 
     const totalExpenseFormatted = formatCents(totalExpenseCents);
-    if (totalExpenseCents > 0) {
+    if (totalExpenseCents > 0n) {
       await client.query(
         `INSERT INTO financial_records (
            type,
@@ -862,8 +890,9 @@ async function confirmOcrReceipt({
            recorded_at,
            created_by
          )
-         VALUES ('expense', 'Pembelian Bahan Baku', $1, $2, 'ocr', 'receipt_upload', $3, $4, $5)`,
+         VALUES ('expense', $1, $2, $3, 'ocr', 'receipt_upload', $4, $5, $6)`,
         [
+          OCR_FINANCE_CATEGORY,
           totalExpenseFormatted,
           buildOcrFinanceDescription(preparedItems, notes),
           receipt.id,
@@ -1059,4 +1088,10 @@ module.exports = {
   createOcrJob,
   completeOcrJob,
   confirmOcrReceipt,
+  OCR_FINANCE_CATEGORY,
+  MAX_OCR_FINANCE_AMOUNT_CENTS,
+  toCents,
+  computeLineExpenseCents,
+  assertValidOcrTotalCents,
+  formatCents,
 };

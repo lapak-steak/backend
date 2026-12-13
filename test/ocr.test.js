@@ -1,4 +1,4 @@
-﻿process.env.LOG_LEVEL = 'silent';
+process.env.LOG_LEVEL = 'silent';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-minimum-32-characters-long-123456';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-minimum-32-characters-long-123456';
 
@@ -16,6 +16,13 @@ const { createAuthenticate } = require('../src/middlewares/auth');
 const { createIdempotencyMiddleware } = require('../src/middlewares/idempotency');
 const { createAiRateLimiter } = require('../src/middlewares/rateLimiter');
 const { createFastApiClient } = require('../src/services/ai/client/fastApiClient');
+const {
+  OCR_FINANCE_CATEGORY,
+  toCents,
+  computeLineExpenseCents,
+  assertValidOcrTotalCents,
+  formatCents: formatOcrCents,
+} = require('../src/services/ai/repositories/aiRepository');
 const { signAccessToken } = require('../src/utils/jwt');
 const { toMilliUnits } = require('../src/utils/units');
 
@@ -606,5 +613,20 @@ describe('Phase I-B: OCR Photo Upload & Atomic Confirm Endpoints', () => {
     assert.equal(second.reason, 'OCR_UNREADABLE');
     assert.equal(client.getCircuitState(), 'CLOSED');
     assert.equal(third.ok, true);
+  });
+
+  it('OCR finance helper uses consistent Bahan baku category and guards BigInt NUMERIC(12,2) overflow', () => {
+    assert.equal(OCR_FINANCE_CATEGORY, 'Bahan baku');
+
+    const line1 = computeLineExpenseCents(toMilliUnits('2'), toCents(20000));
+    const line2 = computeLineExpenseCents(toMilliUnits('0.5'), toCents(55500));
+    assert.equal(formatOcrCents(line1 + line2), '67750.00');
+    assert.doesNotThrow(() => assertValidOcrTotalCents(line1 + line2));
+
+    const hugeLine = computeLineExpenseCents(toMilliUnits('9999999'), toCents(9999999));
+    assert.throws(
+      () => assertValidOcrTotalCents(hugeLine),
+      (err) => err.code === 'VALIDATION_ERROR' && err.statusCode === 400,
+    );
   });
 });
