@@ -63,7 +63,8 @@ docker run --rm --env-file .env -p 3000:3000 lapak-steak-backend
 | `npm run seed` | Mengisi data awal secara idempoten (45 bahan, 16 menu, 134 resep BOM, 50 batch awal; wajib `SEED_*_PASSWORD`) |
 | `npm run user:reset-password` | *Runbook* CLI admin untuk mereset kata sandi akun (`bcrypt` + cabut seluruh sesi aktif) |
 | `npm run lint` | Audit ESLint (wajib `0 error`, `0 warning`) |
-| `npm test` | Menjalankan seluruh suite tes otomatis CI-safe (`node --test` + `supertest`) |
+| `npm test` | Menjalankan seluruh suite tes unit CI-safe (`node --test test` + `supertest`) |
+| `npm run test:integration` | Menjalankan suite tes integrasi pada PostgreSQL lokal terisolasi (wajib `ALLOW_DESTRUCTIVE_TEST_DB=true` + `localhost`) |
 | `npm run test:watch` | Menjalankan pengujian otomatis dalam mode *watch* |
 
 ## Akun Awal & Akses Demo

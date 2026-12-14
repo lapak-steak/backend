@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [main, 'feat/**', 'fix/**', 'chore/**']
+    branches: [main, 'feat/**', 'fix/**', 'chore/**', 'test/**']
   pull_request:
     branches: [main]
 
@@ -26,15 +26,70 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
-      - name: Run unit & integration tests
+      - name: Run unit tests (CI-safe)
         run: npm test
 
       - name: Build and verify Docker image
         run: |
           docker build -t lapak-steak-backend:ci .
-          docker run --rm --entrypoint sh lapak-steak-backend:ci -c 'test "$(id -u)" != "0" && test -f /app/docs/openapi.yaml && test ! -f /app/.env'
+          docker run --rm --entrypoint sh lapak-steak-backend:ci -c 'test "$(id -u)" != "0" && test -f /app/docs/openapi.yaml && test ! -f /app/.env && test ! -d /app/test-integration'
           docker run --rm --entrypoint node lapak-steak-backend:ci -e 'const { createApp } = require("./src/app"); createApp(); const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar" }).format(new Date()); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) process.exit(1); process.exit(0);'
 
       - name: Security audit (non-blocking)
         run: npm audit --audit-level=high
         continue-on-error: true
+
+  postgres17-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_integration_password
+          POSTGRES_DB: lapak_steak_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d lapak_steak_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      LOG_LEVEL: silent
+      DATABASE_URL: postgresql://postgres:ci_integration_password@127.0.0.1:5432/lapak_steak_ci?sslmode=disable
+      DIRECT_URL: postgresql://postgres:ci_integration_password@127.0.0.1:5432/lapak_steak_ci?sslmode=disable
+      JWT_ACCESS_SECRET: ci-integration-access-secret-minimum-32-chars-ok
+      JWT_REFRESH_SECRET: ci-integration-refresh-secret-minimum-32-chars-ok
+      SEED_OWNER_PASSWORD: CiOwnerPassword#2026!
+      SEED_STAFF_PASSWORD: CiStaffPassword#2026!
+      ALLOW_DESTRUCTIVE_TEST_DB: 'true'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js from .nvmrc
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify migrations (up -> down -> up) on PostgreSQL 17
+        run: |
+          npm run migrate:up
+          npm run migrate:down
+          npm run migrate:up
+
+      - name: Verify idempotent seed (2x) on PostgreSQL 17
+        run: |
+          npm run seed
+          npm run seed
+
+      - name: Run real PostgreSQL 17 integration tests
+        run: npm run test:integration
