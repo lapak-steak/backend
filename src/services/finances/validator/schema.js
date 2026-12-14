@@ -1,4 +1,4 @@
-﻿const Joi = require('joi');
+const Joi = require('joi');
 const { validateCalendarDate } = require('../../stocks/validator/schema');
 
 const FINANCE_SORT_WHITELIST = [
@@ -31,7 +31,7 @@ const listFinancesQuerySchema = Joi.object({
 const createFinanceBodySchema = Joi.object({
   type: Joi.string().valid('income', 'expense').required(),
   category: Joi.string().trim().min(2).max(50).required(),
-  amount: Joi.number().greater(0).max(9999999999).required(),
+  amount: Joi.number().min(0.01).max(9999999999).required(),
   description: Joi.string().trim().min(2).max(500).required(),
   payment_method: Joi.string().trim().max(30).empty('').allow(null).default(null),
   counterparty: Joi.string().trim().max(120).empty('').allow(null).default(null),

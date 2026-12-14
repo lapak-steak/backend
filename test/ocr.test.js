@@ -629,4 +629,17 @@ describe('Phase I-B: OCR Photo Upload & Atomic Confirm Endpoints', () => {
       (err) => err.code === 'VALIDATION_ERROR' && err.statusCode === 400,
     );
   });
+
+  it('OCR confirm validation rejects sub-precision qty (< 0.001) with 400 VALIDATION_ERROR', async () => {
+    const { app, ownerToken } = createOcrTestContext();
+    const res = await request(app)
+      .post(`/api/v1/ai/ocr/${crypto.randomUUID()}/confirm`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({
+        items: [{ ingredient_id: KENTANG_ID, qty: 0.0004, unit_cost: 15000 }],
+      });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.code, 'VALIDATION_ERROR');
+  });
 });

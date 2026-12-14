@@ -12,7 +12,10 @@ const { createAuthenticate } = require('../src/middlewares/auth');
 const { createIdempotencyMiddleware } = require('../src/middlewares/idempotency');
 const { signAccessToken } = require('../src/utils/jwt');
 const { formatDecimal, formatMoney } = require('../src/utils/units');
-const { assertBaseUnitChangeAllowed } = require('../src/services/ingredients/repositories/ingredientRepository');
+const {
+  assertBaseUnitChangeAllowed,
+  assertIngredientNotUsedInActiveMenus,
+} = require('../src/services/ingredients/repositories/ingredientRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -537,6 +540,37 @@ describe('Ingredients Endpoints & Idempotency (Phase G)', () => {
           nextBaseUnit: 'gram',
         }),
       (err) => err.statusCode === 409 && err.code === 'BASE_UNIT_LOCKED',
+    );
+  });
+
+  it('assertIngredientNotUsedInActiveMenus blocks deactivation (409 INGREDIENT_IN_ACTIVE_MENU) when used by active menus', async () => {
+    const unusedClient = {
+      async query() {
+        return { rows: [] };
+      },
+    };
+    await assertIngredientNotUsedInActiveMenus(unusedClient, KENTANG_ID);
+
+    const activeMenusClient = {
+      async query() {
+        return {
+          rows: [
+            { name: 'Chicken Steak Double BBQ' },
+            { name: 'Chicken Steak Double BPR' },
+            { name: 'Chicken Steak Single BBQ' },
+            { name: 'Chicken Steak Single BPR' },
+          ],
+        };
+      },
+    };
+
+    await assert.rejects(
+      () => assertIngredientNotUsedInActiveMenus(activeMenusClient, KENTANG_ID),
+      (err) =>
+        err.statusCode === 409 &&
+        err.code === 'INGREDIENT_IN_ACTIVE_MENU' &&
+        err.message.includes('Chicken Steak Double BBQ') &&
+        err.message.includes('dan 1 menu lainnya'),
     );
   });
 });

@@ -16,12 +16,41 @@ function requirePool() {
   return pool;
 }
 
+const MAX_MONEY_CENTS = 999999999999n;
+
 function toCents(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) {
-    throw new Error('Nilai nominal uang tidak valid');
+  const normalized = formatMoney(value);
+  if (normalized === null) {
+    throw new InvariantError('Nilai nominal uang tidak valid', {
+      code: 'VALIDATION_ERROR',
+    });
   }
-  return Math.round(num * 100);
+  const negative = normalized.startsWith('-');
+  const unsigned = negative ? normalized.slice(1) : normalized;
+  const [intPart, fracPart = '00'] = unsigned.split('.');
+  const cents = BigInt(intPart) * 100n + BigInt(fracPart.padEnd(2, '0').slice(0, 2));
+  return negative ? -cents : cents;
+}
+
+function formatCents(cents) {
+  const negative = cents < 0n;
+  const abs = negative ? -cents : cents;
+  const intPart = abs / 100n;
+  const fracPart = String(abs % 100n).padStart(2, '0');
+  return `${negative ? '-' : ''}${intPart}.${fracPart}`;
+}
+
+function assertValidCashierTotalCents(totalCents) {
+  if (totalCents <= 0n) {
+    throw new InvariantError('Total transaksi kasir harus lebih besar dari 0', {
+      code: 'INVALID_TRANSACTION_TOTAL',
+    });
+  }
+  if (totalCents > MAX_MONEY_CENTS) {
+    throw new InvariantError('Total transaksi kasir melebihi batas maksimum NUMERIC(12,2)', {
+      code: 'VALIDATION_ERROR',
+    });
+  }
 }
 
 function formatTransactionItem(row) {
@@ -220,7 +249,7 @@ async function createTransaction({
 
     const menuById = new Map(menuRows.map((row) => [row.id, row]));
     const preparedItems = [];
-    let totalAmountCents = 0;
+    let totalAmountCents = 0n;
 
     for (const item of items) {
       const menu = menuById.get(item.menu_id);
@@ -236,24 +265,25 @@ async function createTransaction({
       }
 
       const unitPriceCents = toCents(menu.price);
-      const subtotalCents = unitPriceCents * item.portions;
+      const subtotalCents = unitPriceCents * BigInt(item.portions);
+      if (subtotalCents > MAX_MONEY_CENTS) {
+        throw new InvariantError('Subtotal item kasir melebihi batas maksimum NUMERIC(12,2)', {
+          code: 'VALIDATION_ERROR',
+        });
+      }
       totalAmountCents += subtotalCents;
 
       preparedItems.push({
         menuId: menu.id,
         menuName: menu.name,
         portions: item.portions,
-        unitPrice: formatMoney(unitPriceCents / 100),
-        subtotal: formatMoney(subtotalCents / 100),
+        unitPrice: formatCents(unitPriceCents),
+        subtotal: formatCents(subtotalCents),
         selectedOptions: item.selected_options ?? null,
       });
     }
 
-    if (totalAmountCents <= 0) {
-      throw new InvariantError('Total transaksi kasir harus lebih besar dari 0', {
-        code: 'INVALID_TRANSACTION_TOTAL',
-      });
-    }
+    assertValidCashierTotalCents(totalAmountCents);
 
     const { rows: recipeRows } = await client.query(
       `SELECT
@@ -342,7 +372,7 @@ async function createTransaction({
       }
     }
 
-    const totalAmount = formatMoney(totalAmountCents / 100);
+    const totalAmount = formatCents(totalAmountCents);
     const effectiveTableLabel = serviceType === 'dine_in' ? tableLabel : null;
 
     const { rows: txRows } = await client.query(
@@ -482,6 +512,9 @@ async function createTransaction({
 }
 
 module.exports = {
+  toCents,
+  formatCents,
+  assertValidCashierTotalCents,
   shouldSkipRecipeIngredient,
   getCashierCacheInvalidationScope,
   findAll,

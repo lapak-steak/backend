@@ -64,7 +64,7 @@ const menuAvailabilityBodySchema = Joi.object({
 
 const recipeItemSchema = Joi.object({
   ingredient_id: Joi.string().uuid().required(),
-  qty_per_portion: Joi.number().greater(0).max(9999999).required(),
+  qty_per_portion: Joi.number().min(0.001).max(9999999).required(),
 });
 
 const updateMenuRecipesBodySchema = Joi.object({

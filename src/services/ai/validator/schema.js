@@ -1,4 +1,4 @@
-﻿const Joi = require('joi');
+const Joi = require('joi');
 const { validateCalendarDate } = require('../../stocks/validator/schema');
 
 const AI_HISTORY_SORT_WHITELIST = ['created_at:desc', 'created_at:asc'];
@@ -53,7 +53,7 @@ const receiptIdParamSchema = Joi.object({
 
 const confirmOcrItemSchema = Joi.object({
   ingredient_id: Joi.string().uuid().required(),
-  qty: Joi.number().greater(0).max(9999999).required(),
+  qty: Joi.number().min(0.001).max(9999999).required(),
   unit_cost: Joi.number().min(0).max(9999999999).required(),
 });
 

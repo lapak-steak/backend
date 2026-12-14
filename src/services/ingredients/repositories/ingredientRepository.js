@@ -356,27 +356,70 @@ async function updateIngredient({
   }
 }
 
-async function softDeleteIngredient({ id, updatedBy }) {
-  const pool = requirePool();
-  const { rows } = await pool.query(
-    `UPDATE ingredients
-     SET is_active = false,
-         updated_by = $2,
-         updated_at = NOW()
-     WHERE id = $1
-     RETURNING id, is_active`,
-    [id, updatedBy],
+async function assertIngredientNotUsedInActiveMenus(client, ingredientId) {
+  const { rows } = await client.query(
+    `SELECT m.name
+     FROM menu_recipes mr
+     INNER JOIN menus m ON m.id = mr.menu_id
+     WHERE mr.ingredient_id = $1
+       AND m.is_active = true
+     ORDER BY LOWER(m.name) ASC`,
+    [ingredientId],
   );
 
-  if (rows[0]) {
-    await invalidateAiSmartCache(pool, ['prediction', 'xai_recap']);
+  if (rows.length > 0) {
+    const previewNames = rows.slice(0, 3).map((row) => row.name);
+    const suffix = rows.length > 3 ? `, dan ${rows.length - 3} menu lainnya` : '';
+    throw new ConflictError(
+      `Bahan baku tidak dapat dinonaktifkan karena masih dipakai pada resep menu aktif: ${previewNames.join(', ')}${suffix}`,
+      { code: 'INGREDIENT_IN_ACTIVE_MENU' },
+    );
   }
+}
 
-  return rows[0] || null;
+async function softDeleteIngredient({ id, updatedBy }) {
+  const pool = requirePool();
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const { rows: existingRows } = await client.query(
+      'SELECT id, is_active FROM ingredients WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+
+    if (existingRows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    await assertIngredientNotUsedInActiveMenus(client, id);
+
+    const { rows } = await client.query(
+      `UPDATE ingredients
+       SET is_active = false,
+           updated_by = $2,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, is_active`,
+      [id, updatedBy],
+    );
+
+    await invalidateAiSmartCache(client, ['prediction', 'xai_recap']);
+    await client.query('COMMIT');
+    return rows[0] || null;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = {
   assertBaseUnitChangeAllowed,
+  assertIngredientNotUsedInActiveMenus,
   findAll,
   findById,
   createIngredient,

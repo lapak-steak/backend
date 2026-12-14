@@ -1,4 +1,4 @@
-﻿process.env.LOG_LEVEL = 'silent';
+process.env.LOG_LEVEL = 'silent';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-minimum-32-characters-long-123456';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-minimum-32-characters-long-123456';
 
@@ -18,6 +18,11 @@ const {
   toMilliUnits,
 } = require('../src/utils/units');
 const { witaEndExclusiveIso, witaStartOfDayIso } = require('../src/utils/expiry');
+const {
+  assertValidCashierTotalCents,
+  formatCents: formatCashierCents,
+  toCents: toCashierCents,
+} = require('../src/services/cashier/repositories/cashierRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -648,5 +653,47 @@ describe('Phase I Endpoints: Menus, Cashier, & Finances', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.meta.total, 2);
+  });
+
+  it('Validation precision guards: rejects sub-precision recipe qty (< 0.001) and sub-cent finance amount (< 0.01)', async () => {
+    const { app, ownerToken } = createPhaseITestContext();
+
+    const tinyRecipe = await request(app)
+      .put(`/api/v1/menus/${MENU_STEAK_ID}/recipes`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ recipes: [{ ingredient_id: KENTANG_ID, qty_per_portion: 0.0004 }] });
+    assert.equal(tinyRecipe.status, 400);
+    assert.equal(tinyRecipe.body.code, 'VALIDATION_ERROR');
+
+    const tinyFinance = await request(app)
+      .post('/api/v1/finances')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({
+        type: 'expense',
+        category: 'Operasional',
+        amount: 0.004,
+        description: 'Nominal sub-sen',
+      });
+    assert.equal(tinyFinance.status, 400);
+    assert.equal(tinyFinance.body.code, 'VALIDATION_ERROR');
+  });
+
+  it('Cashier BigInt money helpers compute exact cents and block zero or NUMERIC(12,2) overflow', () => {
+    const unit = toCashierCents('28000.00');
+    const total = unit * 3n;
+    assert.equal(formatCashierCents(total), '84000.00');
+    assert.doesNotThrow(() => assertValidCashierTotalCents(total));
+
+    assert.throws(
+      () => assertValidCashierTotalCents(0n),
+      (err) => err.statusCode === 400 && err.code === 'INVALID_TRANSACTION_TOTAL',
+    );
+
+    const overflow = toCashierCents('9999999999.00') * 2n;
+    assert.throws(
+      () => assertValidCashierTotalCents(overflow),
+      (err) => err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
+    );
   });
 });
