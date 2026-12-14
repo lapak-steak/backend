@@ -15,10 +15,14 @@ const {
   witaEndExclusiveIso,
   witaStartOfDayIso,
 } = require('../../../utils/expiry');
-const { formatMoney, fromMilliUnits, toMilliUnits } = require('../../../utils/units');
+const { fromMilliUnits, toMilliUnits } = require('../../../utils/units');
 const { invalidateAiSmartCache } = require('../../stocks/repositories/stockRepository');
 
-const MAX_OCR_FINANCE_AMOUNT_CENTS = 999999999999n; // NUMERIC(12,2) max: 9,999,999,999.99
+const {
+  MAX_MONEY_CENTS: MAX_OCR_FINANCE_AMOUNT_CENTS,
+  toCents: parseMoneyCents,
+  formatCents,
+} = require('../../../utils/money');
 const OCR_FINANCE_CATEGORY = 'Bahan baku';
 
 const AI_HISTORY_ORDER_BY_MAP = Object.freeze({
@@ -35,19 +39,10 @@ function requirePool() {
 }
 
 function toCents(value) {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num < 0) {
-    throw new InvariantError('Nilai nominal biaya tidak valid', {
-      code: 'VALIDATION_ERROR',
-    });
-  }
-  const formatted = formatMoney(num);
-  if (!formatted) {
-    throw new InvariantError('Nilai nominal biaya tidak valid', {
-      code: 'VALIDATION_ERROR',
-    });
-  }
-  return BigInt(formatted.replace('.', ''));
+  return parseMoneyCents(value, {
+    allowNegative: false,
+    errorMessage: 'Nilai nominal biaya tidak valid',
+  });
 }
 
 function computeLineExpenseCents(qtyMilli, unitCostCents) {
@@ -70,15 +65,6 @@ function assertValidOcrTotalCents(totalCents) {
       },
     );
   }
-}
-
-function formatCents(cents) {
-  const value = typeof cents === 'bigint' ? cents : BigInt(cents);
-  const isNegative = value < 0n;
-  const absStr = (isNegative ? -value : value).toString().padStart(3, '0');
-  const intPart = absStr.slice(0, absStr.length - 2);
-  const fracPart = absStr.slice(absStr.length - 2);
-  return isNegative ? `-${intPart}.${fracPart}` : `${intPart}.${fracPart}`;
 }
 
 function truncateNullable(value, maxLen) {

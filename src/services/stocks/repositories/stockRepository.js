@@ -14,7 +14,7 @@ const {
   witaStartOfDayIso,
 } = require('../../../utils/expiry');
 
-const MAX_FINANCE_AMOUNT_CENTS = 999999999999n; // NUMERIC(12,2) max: 9,999,999,999.99
+const { MAX_MONEY_CENTS: MAX_FINANCE_AMOUNT_CENTS, formatCents } = require('../../../utils/money');
 
 const BATCH_ORDER_BY_MAP = Object.freeze({
   'received_at:asc': 'b.received_at ASC, b.id ASC',
@@ -54,13 +54,6 @@ function requirePool() {
   return pool;
 }
 
-function formatCentsBigInt(cents) {
-  const str = cents.toString().padStart(3, '0');
-  const intPart = str.slice(0, -2);
-  const fracPart = str.slice(-2);
-  return `${intPart}.${fracPart}`;
-}
-
 function calculateStockInExpenseAmount(milliUnits, unitCost) {
   if (unitCost === null || unitCost === undefined || unitCost === '') {
     return null;
@@ -97,7 +90,7 @@ function calculateStockInExpenseAmount(milliUnits, unitCost) {
     );
   }
 
-  return formatCentsBigInt(totalCents);
+  return formatCents(totalCents);
 }
 
 function buildStockInExpenseDescription({ ingredientName, normalizedQty, baseUnit, notes }) {

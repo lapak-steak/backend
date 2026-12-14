@@ -656,4 +656,86 @@ describe('Real PostgreSQL Integration Suite (AUD-26)', () => {
     assert.equal(checkOld.rows.length, 0);
     assert.equal(checkRecent.rows.length, 1);
   });
+
+  it('verifies Migration 005 revokes raw table SELECT from lapak_ai_readonly, exposes SECURITY DEFINER aggregate functions, and invalidates AI cache atomically on createIngredient (AUD-11, AUD-43)', async () => {
+    const rawTargets = [
+      'public.financial_records',
+      'public.stock_mutations',
+      'public.ingredients',
+      'public.stock_batches',
+      'public.cashier_transactions',
+      'public.cashier_transaction_items',
+      'public.menus',
+      'public.v_daily_financial_summary',
+      'public.v_daily_stock_flow',
+      'public.v_daily_menu_sales',
+    ];
+
+    for (const target of rawTargets) {
+      const { rows } = await pool.query(
+        `SELECT has_table_privilege('lapak_ai_readonly', $1, 'SELECT') AS can_select`,
+        [target],
+      );
+      assert.equal(
+        rows[0].can_select,
+        false,
+        `lapak_ai_readonly seharusnya tidak lagi memiliki SELECT langsung pada ${target}`,
+      );
+    }
+
+    const { rows: leftoverPolicies } = await pool.query(
+      `SELECT tablename FROM pg_policies
+       WHERE schemaname = 'public' AND policyname = 'lapak_ai_readonly_select'`,
+    );
+    assert.equal(leftoverPolicies.length, 0);
+
+    const fnSignatures = [
+      'public.fn_ai_daily_financial_summary(integer)',
+      'public.fn_ai_daily_stock_flow(integer)',
+      'public.fn_ai_daily_menu_sales(integer)',
+    ];
+    for (const sig of fnSignatures) {
+      const { rows } = await pool.query(
+        `SELECT has_function_privilege('lapak_ai_readonly', $1, 'EXECUTE') AS can_exec`,
+        [sig],
+      );
+      assert.equal(rows[0].can_exec, true, `lapak_ai_readonly wajib punya EXECUTE pada ${sig}`);
+    }
+
+    // Buktikan tipe kolom & eksekusi ketiga fungsi SECURITY DEFINER valid di PostgreSQL nyata
+    const finAgg = await pool.query('SELECT * FROM public.fn_ai_daily_financial_summary(30)');
+    const stockAgg = await pool.query('SELECT * FROM public.fn_ai_daily_stock_flow(30)');
+    const menuAgg = await pool.query('SELECT * FROM public.fn_ai_daily_menu_sales(30)');
+    assert.ok(Array.isArray(finAgg.rows));
+    assert.ok(Array.isArray(stockAgg.rows));
+    assert.ok(Array.isArray(menuAgg.rows));
+
+    // Verifikasi AUD-43: createIngredient menginvalidasi Smart Cache prediksi secara atomik
+    const cacheRow = await pool.query(
+      `INSERT INTO ai_recommendations_history (user_id, request_type, input_payload, status, is_valid)
+       VALUES ($1, 'prediction', '{}'::jsonb, 'succeeded', true)
+       RETURNING id`,
+      [ownerId],
+    );
+
+    const createdIng = await request(app)
+      .post('/api/v1/ingredients')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({
+        name: `Bahan PR30 ${crypto.randomUUID().slice(0, 6)}`,
+        category: 'Bumbu',
+        base_unit: 'kg',
+        shelf_life_days: 14,
+        min_stock_threshold: 0.5,
+      });
+    assert.equal(createdIng.status, 201);
+
+    const { rows: cacheAfter } = await pool.query(
+      'SELECT is_valid, invalidated_at FROM ai_recommendations_history WHERE id = $1',
+      [cacheRow.rows[0].id],
+    );
+    assert.equal(cacheAfter[0].is_valid, false);
+    assert.ok(cacheAfter[0].invalidated_at);
+  });
 });

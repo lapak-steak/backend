@@ -20,8 +20,13 @@ const {
   DEFAULT_PROCESSING_TTL_SECONDS,
   createIdempotencyMiddleware,
 } = require('../src/middlewares/idempotency');
-const { createApiRateLimiter } = require('../src/middlewares/rateLimiter');
+const {
+  createApiRateLimiter,
+  createLoginRateLimiter,
+  createUploadRateLimiter,
+} = require('../src/middlewares/rateLimiter');
 const { menuBodySchema } = require('../src/services/menus/validator/schema');
+const { MAX_MONEY_CENTS, toCents, formatCents } = require('../src/utils/money');
 
 const STRONG_ACCESS_SECRET = 'ProdAccessSecret#2026!Random9876543210AbCdEf';
 const STRONG_REFRESH_SECRET = 'ProdRefreshSecret#2026!Random0123456789ZyXwVu';
@@ -513,5 +518,83 @@ describe('Production Hardening', () => {
       .get('/me')
       .set('Authorization', `Bearer ${token}`);
     assert.equal(validRes.status, 200);
+  });
+
+  it('AUD-56: menuBodySchema menolak URL http:// publik namun tetap menerima https://, localhost dev, dan /menu/*', () => {
+    const validPublicOrLocal = [
+      'https://demo.supabase.co/storage/v1/object/public/menu-images/a.webp',
+      'http://localhost:5173/menu/test.png',
+      '/menu/chicken-double.webp',
+    ];
+    for (const url of validPublicOrLocal) {
+      const { error } = menuBodySchema.validate({
+        name: 'Steak Test',
+        category: 'Makanan',
+        price: 25000,
+        image_url: url,
+      });
+      assert.equal(error, undefined, `Seharusnya valid untuk ${url}`);
+    }
+
+    const { error: insecureErr } = menuBodySchema.validate({
+      name: 'Steak Test',
+      category: 'Makanan',
+      price: 25000,
+      image_url: 'http://evil.example.com/foto.png',
+    });
+    assert.ok(insecureErr, 'Seharusnya menolak URL http:// publik');
+  });
+
+  it('AUD-55: createUploadRateLimiter membatasi unggahan berlebih dengan 429 + Retry-After', async () => {
+    const testApp = express();
+    testApp.use((req, _res, next) => {
+      req.user = { id: '11111111-1111-4111-8111-111111111111', role: 'owner' };
+      next();
+    });
+    testApp.post(
+      '/upload',
+      createUploadRateLimiter({ windowMs: 60_000, limit: 2 }),
+      (_req, res) => res.status(201).json({ status: 'success' }),
+    );
+    testApp.use((err, _req, res, _next) => {
+      res.status(err.statusCode || 500).json({ status: 'fail', code: err.code || 'ERROR' });
+    });
+
+    assert.equal((await request(testApp).post('/upload')).status, 201);
+    assert.equal((await request(testApp).post('/upload')).status, 201);
+    const blocked = await request(testApp).post('/upload');
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.body.code, 'TOO_MANY_REQUESTS');
+    assert.ok(Number(blocked.headers['retry-after']) >= 1);
+  });
+
+  it('AUD-55: createLoginRateLimiter memisahkan hitungan gagal per kombinasi IP + username', async () => {
+    const testApp = express();
+    testApp.use(express.json());
+    testApp.post(
+      '/login',
+      createLoginRateLimiter({ windowMs: 60_000, limit: 2 }),
+      (_req, res) => res.status(401).json({ status: 'fail', code: 'INVALID_CREDENTIALS' }),
+    );
+    testApp.use((err, _req, res, _next) => {
+      res.status(err.statusCode || 500).json({ status: 'fail', code: err.code || 'ERROR' });
+    });
+
+    assert.equal((await request(testApp).post('/login').send({ username: 'yulia' })).status, 401);
+    assert.equal((await request(testApp).post('/login').send({ username: 'yulia' })).status, 401);
+    assert.equal((await request(testApp).post('/login').send({ username: 'yulia' })).status, 429);
+    // Pengguna lain di IP Wi-Fi warung yang sama tetap tidak langsung terblokir
+    assert.equal((await request(testApp).post('/login').send({ username: 'budi' })).status, 401);
+  });
+
+  it('AUD-58: utilitas bersama money.js memproses BigInt cents secara presisi', () => {
+    assert.equal(MAX_MONEY_CENTS, 999999999999n);
+    assert.equal(toCents('25000.50'), 2500050n);
+    assert.equal(toCents(-1500, { allowNegative: true }), -150000n);
+    assert.throws(() => toCents(-1), /tidak valid/i);
+    assert.throws(() => toCents('bukan-angka'), /tidak valid/i);
+    assert.equal(formatCents(2500050n), '25000.50');
+    assert.equal(formatCents(-5n), '-0.05');
+    assert.equal(formatCents(0n), '0.00');
   });
 });

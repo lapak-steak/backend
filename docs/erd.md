@@ -1,6 +1,6 @@
 # Spesifikasi ERD v1.3 — Lapak Steak (Tim A26-CS033)
 
-> **Status:** Baseline v1.3 (telah dimigrasi ke Supabase via `1700000000001_init.js` dan disinkronkan dengan UI Front-End terbaru — terbuka untuk migrasi aditif `002+` bila ada tambahan kolom dari DS/Gen AI).
+> **Status:** Baseline v1.3 + Hardening Migrasi `001`–`005` (13 tabel ERD v1.3 + `users.password_changed_at` + 3 semantic views WITA `security_invoker = true` + 4 indeks performa + role *least-privilege* `app_backend` + 3 fungsi agregat `SECURITY DEFINER` `fn_ai_daily_*` untuk `lapak_ai_readonly`).
 > **Visual Diagram:** [erd.drawio](./erd.drawio) (buka di https://app.diagrams.net atau ekstensi Draw.io VS Code).
 > **Acuan Teknis:** Project Plan Tim A26-CS033 (Lapak Steak).
 
@@ -65,6 +65,7 @@
 | `full_name` | `VARCHAR(100)` | `NOT NULL` | Nama lengkap tampilan |
 | `role` | `VARCHAR(20)` | `NOT NULL DEFAULT 'staff' CHECK (role IN ('owner', 'staff'))` | Peran RBAC |
 | `is_active` | `BOOLEAN` | `NOT NULL DEFAULT true` | Soft delete (akun nonaktif tidak boleh login) |
+| `password_changed_at` | `TIMESTAMPTZ` | `NULL` | *(Migrasi 004 / AUD-42)* Waktu terakhir kata sandi diubah/direset; mencabut Access JWT lama seketika (`401 TOKEN_REVOKED`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Waktu dibuat |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Waktu diubah terakhir |
 | `updated_by` | `UUID` | `NULL FK -> users(id) ON DELETE RESTRICT` | Audit pengubah (`NULL` untuk akun `owner` awal dari seed) |
@@ -405,3 +406,14 @@ Menggantikan kolom `idempotency_key` yang tersebar di banyak tabel sehingga selu
 3. **Tim Data Science:**
    - Konfirmasi apakah kolom histori di `stock_mutations`, `stock_batches`, `ingredients`, dan `cashier_transaction_items` sudah mencukupi untuk *feature engineering*, pelatihan model prediksi, dan dasbor Streamlit (`owner`-only).
    - Konfirmasi daftar bahan awal, takaran resep (BOM), dan saldo awal untuk skrip *seeder* Fase E.
+
+---
+
+## 7. Ringkasan Evolusi Migrasi `002`–`005` (Hardening & Analitik WITA)
+
+| Migrasi | Ringkasan Perubahan |
+|---|---|
+| `002_xai_analytics_views_and_role` | Perluas `ai_recommendations_history.request_type` (`xai_finance`, `xai_timeseries`), tambah 3 semantic views harian WITA (`v_daily_financial_summary`, `v_daily_stock_flow`, `v_daily_menu_sales`), & role `lapak_ai_readonly`. |
+| `003_harden_xai_views_and_sync_kunyit` | Terapkan `security_invoker = true` pada 3 semantic views (0 peringatan Supabase Advisor) & sinkronisasi satuan `B39 Kunyit` (`pcs -> kg`). |
+| `004_hardening_indexes_password_changed_and_least_privilege` | Tambah `users.password_changed_at`, 4 indeks performa (`idx_stock_batches_ing_expired_active`, `idx_stock_mutations_type_created`, `idx_ai_history_cleanup_finished`, `idx_receipt_uploads_status_created`), serta role NOLOGIN `app_backend` (DML-only pada 13 tabel + 13 kebijakan RLS `p_app_backend_all` + SELECT 3 views, tanpa `CREATE` skema). |
+| `005_restrict_ai_readonly_raw_table_grants` | Cabut seluruh `SELECT` & 7 policy tabel mentah dari `lapak_ai_readonly` (`AUD-11`); sediakan 3 fungsi agregat harian `SECURITY DEFINER` (`fn_ai_daily_financial_summary`, `fn_ai_daily_stock_flow`, `fn_ai_daily_menu_sales`) dengan `search_path = public, pg_temp`. |

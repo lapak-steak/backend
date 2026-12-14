@@ -46,6 +46,14 @@ function createLoginRateLimiter({
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     skipSuccessfulRequests: true,
+    keyGenerator: (req) => {
+      const ipKey = ipKeyGenerator(req.ip || '127.0.0.1');
+      const username =
+        typeof req.body?.username === 'string'
+          ? req.body.username.trim().toLowerCase().slice(0, 50)
+          : '';
+      return username ? `${ipKey}:${username}` : ipKey;
+    },
     handler: createRateLimitHandler(
       'Terlalu banyak percobaan login gagal, silakan coba lagi nanti',
     ),
@@ -69,8 +77,26 @@ function createAiRateLimiter({
   });
 }
 
+function createUploadRateLimiter({
+  windowMs = 15 * 60 * 1000,
+  limit = 30,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (req) =>
+      req.user?.id ? `upload:${req.user.id}` : `upload:${ipKeyGenerator(req.ip || '127.0.0.1')}`,
+    handler: createRateLimitHandler(
+      'Terlalu banyak unggahan foto dalam waktu singkat, silakan coba lagi sebentar lagi',
+    ),
+  });
+}
+
 module.exports = {
   createApiRateLimiter,
   createLoginRateLimiter,
   createAiRateLimiter,
+  createUploadRateLimiter,
 };

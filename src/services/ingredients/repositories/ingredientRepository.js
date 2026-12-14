@@ -230,9 +230,12 @@ async function createIngredient({
   updatedBy,
 }) {
   const pool = requirePool();
+  const client = await pool.connect();
 
   try {
-    const { rows } = await pool.query(
+    await client.query('BEGIN');
+
+    const { rows } = await client.query(
       `INSERT INTO ingredients (
          name, category, base_unit, shelf_life_days,
          min_stock_threshold, default_unit_cost, storage_location, default_supplier, updated_by
@@ -254,7 +257,8 @@ async function createIngredient({
       ],
     );
 
-    await invalidateAiSmartCache(pool, ['prediction', 'xai_recap']);
+    await invalidateAiSmartCache(client, ['prediction', 'xai_recap']);
+    await client.query('COMMIT');
 
     return formatIngredientRow({
       ...rows[0],
@@ -264,11 +268,14 @@ async function createIngredient({
       latest_unit_cost: null,
     });
   } catch (err) {
+    await client.query('ROLLBACK');
     const conflict = mapUniqueViolation(err);
     if (conflict) {
       throw conflict;
     }
     throw err;
+  } finally {
+    client.release();
   }
 }
 

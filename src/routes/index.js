@@ -28,6 +28,7 @@ function createApiV1Router({
   idempotencyMiddleware,
   loginRateLimiter,
   aiRateLimiter,
+  uploadRateLimiter,
   aiScheduleDays,
   aiCooldownMinutes,
   aiNowFn,
@@ -96,6 +97,7 @@ function createApiV1Router({
       imageStorage: menuImageStorage,
       authenticateMiddleware,
       idempotencyMiddleware,
+      uploadRateLimiter,
     }),
   );
   router.use(

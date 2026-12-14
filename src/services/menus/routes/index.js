@@ -1,6 +1,7 @@
 const express = require('express');
 const { authenticate, authorize } = require('../../../middlewares/auth');
 const { requireIdempotencyKey } = require('../../../middlewares/idempotency');
+const { createUploadRateLimiter } = require('../../../middlewares/rateLimiter');
 const { uploadMenuImageMiddleware } = require('../../../middlewares/uploadMenuImage');
 const { validate } = require('../../../middlewares/validate');
 const {
@@ -29,9 +30,11 @@ function createMenuRouter({
   authenticateMiddleware = authenticate,
   idempotencyMiddleware = requireIdempotencyKey,
   uploadMiddleware = uploadMenuImageMiddleware,
+  uploadRateLimiter,
 } = {}) {
   const router = express.Router();
   const controller = createMenuController({ repository, imageStorage });
+  const activeUploadLimiter = uploadRateLimiter || createUploadRateLimiter();
 
   router.get(
     '/menus',
@@ -45,6 +48,7 @@ function createMenuRouter({
     '/menus/upload-image',
     authenticateMiddleware,
     authorize('owner', 'staff'),
+    activeUploadLimiter,
     uploadMiddleware,
     bindMenuImageMetaForIdempotency,
     idempotencyMiddleware,

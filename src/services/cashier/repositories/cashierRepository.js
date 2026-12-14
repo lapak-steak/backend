@@ -16,28 +16,14 @@ function requirePool() {
   return pool;
 }
 
-const MAX_MONEY_CENTS = 999999999999n;
+const {
+  MAX_MONEY_CENTS,
+  toCents: parseMoneyCents,
+  formatCents,
+} = require('../../../utils/money');
 
 function toCents(value) {
-  const normalized = formatMoney(value);
-  if (normalized === null) {
-    throw new InvariantError('Nilai nominal uang tidak valid', {
-      code: 'VALIDATION_ERROR',
-    });
-  }
-  const negative = normalized.startsWith('-');
-  const unsigned = negative ? normalized.slice(1) : normalized;
-  const [intPart, fracPart = '00'] = unsigned.split('.');
-  const cents = BigInt(intPart) * 100n + BigInt(fracPart.padEnd(2, '0').slice(0, 2));
-  return negative ? -cents : cents;
-}
-
-function formatCents(cents) {
-  const negative = cents < 0n;
-  const abs = negative ? -cents : cents;
-  const intPart = abs / 100n;
-  const fracPart = String(abs % 100n).padStart(2, '0');
-  return `${negative ? '-' : ''}${intPart}.${fracPart}`;
+  return parseMoneyCents(value, { allowNegative: true });
 }
 
 function assertValidCashierTotalCents(totalCents) {

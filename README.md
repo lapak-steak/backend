@@ -2,7 +2,7 @@
 
 Backend REST API untuk proyek capstone **Asah 2026 — Tim A26-CS033**, mitra UMKM **Lapak Steak** (Kota Mataram, NTB).
 
-Status saat ini: **Seluruh 29 path OpenAPI (Fase A–I + Hardening 3 View XAI + Upload Foto Menu + Integritas Master/Kasir + Kontainerisasi Docker) aktif di `main`** (`npm run lint` 0/0, seluruh tes otomatis CI lulus, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
+Status saat ini: **Seluruh 31 path OpenAPI + Migrasi `001`–`005` + Hardening Keamanan & Real PostgreSQL 17 CI aktif di `main`** (`npm run lint` 0/0, `107` unit tests + `9` real PostgreSQL 17 integration tests lulus di CI, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
 
 ## Arsitektur 4 Layanan
 
@@ -60,10 +60,10 @@ docker run --rm --env-file .env -p 3000:3000 lapak-steak-backend
 | `npm start` | Menjalankan server mode standar (`node src/server.js`) |
 | `npm run migrate:up` | Menjalankan migrasi skema PostgreSQL ke versi terbaru via `DIRECT_URL` (`5432`) |
 | `npm run migrate:down` | Mengembalikan (*rollback*) 1 langkah migrasi terakhir |
-| `npm run seed` | Mengisi data awal secara idempoten (45 bahan, 16 menu, 134 resep BOM, 50 batch awal; wajib `SEED_*_PASSWORD`) |
-| `npm run user:reset-password` | *Runbook* CLI admin untuk mereset kata sandi akun (`bcrypt` + cabut seluruh sesi aktif) |
+| `npm run seed` | Mengisi data awal secara idempoten (`SEED_MODE=demo` [default] atau `SEED_MODE=production` tanpa akun `budi` & batch contoh; wajib `SEED_OWNER_PASSWORD`) |
+| `npm run user:reset-password` | *Runbook* CLI admin untuk mereset kata sandi akun (`bcrypt` + set `password_changed_at` + cabut seluruh sesi aktif) |
 | `npm run lint` | Audit ESLint (wajib `0 error`, `0 warning`) |
-| `npm test` | Menjalankan seluruh suite tes unit CI-safe (`node --test test` + `supertest`) |
+| `npm test` | Menjalankan seluruh suite tes unit CI-safe (`node --test "test/*.test.js"` + `supertest`) |
 | `npm run test:integration` | Menjalankan suite tes integrasi pada PostgreSQL lokal terisolasi (wajib `ALLOW_DESTRUCTIVE_TEST_DB=true` + `localhost`) |
 | `npm run test:watch` | Menjalankan pengujian otomatis dalam mode *watch* |
 
@@ -87,27 +87,27 @@ npm run user:reset-password -- --username=yulia
 
 Setelah login menggunakan sandi sementara, pemilik segera mengganti kata sandi pribadinya lewat halaman **Pengguna**. Kolom `users.email` (`UNIQUE`) sudah disiapkan di ERD v1.3 untuk integrasi pemulihan lanjutan bila disetujui pada iterasi mendatang.
 
-## Ringkasan 29 Path OpenAPI & Dokumen Kontrak
+## Ringkasan 31 Path OpenAPI & Dokumen Kontrak
 
 | Domain | Path API |
 |---|---|
 | **Infrastruktur & Docs** | `GET /health`, `GET /ready` *(+ `GET /api/v1/docs` Scalar UI & `GET /api/v1/openapi.yaml` saat `ENABLE_API_DOCS=true`)* |
 | **Autentikasi & Pengguna** | `POST/PUT/DELETE /api/v1/authentications`, `GET /api/v1/users/me`, `GET/POST /api/v1/users`, `PATCH /api/v1/users/{id}` |
 | **Master Bahan Baku** | `GET/POST /api/v1/ingredients`, `GET/PUT/DELETE /api/v1/ingredients/{id}` |
-| **Stok FIFO & Mutasi** | `GET /api/v1/stocks/batches`, `GET/POST /api/v1/stocks/mutations` |
+| **Stok FIFO & Mutasi** | `GET /api/v1/stocks/batches`, `GET/POST /api/v1/stocks/mutations`, `GET /api/v1/stocks/mutations/{id}` |
 | **Dasbor WITA & DS** | `GET /api/v1/dashboard/summary`, `GET /api/v1/dashboard/analytics`, `GET /api/v1/dashboard/ds-token` |
 | **AI, XAI, OCR, & Jobs** | `POST /api/v1/ai/predict`, `GET /api/v1/ai/predict/latest`, `POST /api/v1/ai/xai-recap`, `POST /api/v1/ai/xai/finance`, `GET /api/v1/ai/history`, `POST /api/v1/ai/ocr`, `POST /api/v1/ai/ocr/{receipt_id}/confirm`, `GET /api/v1/jobs/{job_id}` |
 | **Menu, BOM, & Foto** | `GET/POST /api/v1/menus`, `POST /api/v1/menus/upload-image`, `PUT/DELETE /api/v1/menus/{id}`, `PATCH /api/v1/menus/{id}/availability`, `PUT /api/v1/menus/{id}/recipes` |
-| **Kasir & Keuangan** | `GET/POST /api/v1/cashier/transactions`, `GET/POST /api/v1/finances`, `GET /api/v1/finances/summary` |
+| **Kasir & Keuangan** | `GET/POST /api/v1/cashier/transactions`, `GET/POST /api/v1/finances`, `GET /api/v1/finances/summary`, `GET /api/v1/finances/{id}` |
 
 Dokumen kontrak publik di repositori:
-- `docs/erd.md` & `docs/erd.drawio` — Spesifikasi & diagram ERD v1.3 (13 tabel: 7 Wajib MVP + 6 Opsional).
-- `docs/openapi.yaml` — Kontrak REST API publik OpenAPI 3.0.3 (29 path).
+- `docs/erd.md` & `docs/erd.drawio` — Spesifikasi & diagram ERD v1.3 + evolusi Migrasi `001`–`005` (13 tabel, 3 views WITA, role `app_backend`, & fungsi `fn_ai_daily_*`).
+- `docs/openapi.yaml` — Kontrak REST API publik OpenAPI 3.0.3 (31 path).
 - `docs/internal-ai-contract.md` — Kontrak privat `Express <-> FastAPI` (`/internal/v1/...`).
 
 ## Konfigurasi Environment & Storage
 
-Lihat `.env.example` untuk seluruh daftar variabel konfigurasi (`PORT`, `BIND_HOST`, `TRUST_PROXY`, `ENABLE_API_DOCS`, `SERVER_KEEP_ALIVE_TIMEOUT_MS`, `SHUTDOWN_TIMEOUT_MS`, `CORS_ORIGINS`, `DATABASE_URL`, `DIRECT_URL`, `JWT_*`, `INTERNAL_API_KEY`, `AI_*`, `STREAMLIT_DASHBOARD_URL`, `DS_TOKEN_*`, `SUPABASE_*`, `SEED_*_PASSWORD`). **Jangan pernah melakukan commit terhadap file `.env`.**
+Lihat `.env.example` untuk seluruh daftar variabel konfigurasi (`PORT`, `BIND_HOST`, `TRUST_PROXY`, `ENABLE_API_DOCS`, `SERVER_KEEP_ALIVE_TIMEOUT_MS`, `SHUTDOWN_TIMEOUT_MS`, `CORS_ORIGINS`, `DATABASE_URL`, `DIRECT_URL`, `DB_SSL_REJECT_UNAUTHORIZED`, `DB_SSL_CA_CERT`, `JWT_*`, `INTERNAL_API_KEY`, `AI_*`, `STREAMLIT_DASHBOARD_URL`, `DS_TOKEN_*`, `SUPABASE_*`, `SEED_MODE`, `SEED_*_PASSWORD`). **Jangan pernah melakukan commit terhadap file `.env`.**
 
 Untuk fitur unggah foto menu (`POST /api/v1/menus/upload-image`):
 - Buat bucket **public** bernama `menu-images` di Supabase Storage dengan batas `512 KB` dan MIME `image/jpeg, image/png, image/webp` (tanpa policy `INSERT`/`UPDATE`/`DELETE` untuk `anon`/`authenticated`).

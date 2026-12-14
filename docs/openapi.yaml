@@ -40,7 +40,7 @@ tags:
   - name: Dashboard
     description: "[Wajib MVP — Fase G/H] Ringkasan stok, data analitik, & tiket masuk Dasbor DS Streamlit (owner-only)"
   - name: AI & Jobs
-    description: "[Wajib MVP & Opsional OCR — Fase H/I] Prediksi belanja, Rekap XAI 1 arah (Explainable AI), OCR foto struk, & polling job asinkron (owner-only)"
+    description: "[Wajib MVP & Opsional OCR — Fase H/I] Prediksi belanja, Rekap XAI 1 arah (Explainable AI), OCR foto struk, & polling job asinkron (owner & staff; RBAC Variasi 1B)"
   - name: Menus & Recipes
     description: "[Opsional — Fase I] Master menu jual & takaran resep per porsi (BOM)"
   - name: Cashier
@@ -1519,6 +1519,46 @@ paths:
       responses:
         '200':
           description: Rekap XAI keuangan harian berhasil dihasilkan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Rekap XAI keuangan berhasil dihasilkan
+                  data:
+                    type: object
+                    properties:
+                      target_date:
+                        type: string
+                        format: date
+                      source:
+                        type: string
+                        enum: [ai_model, statistical_fallback]
+                      cached:
+                        type: boolean
+                      guardrail_triggered:
+                        type: boolean
+                      summary:
+                        type: string
+                      highlights:
+                        type: array
+                        items:
+                          type: string
+                      comparison_7d:
+                        type: object
+                        additionalProperties: true
+                      recommendations:
+                        type: array
+                        items:
+                          type: string
+                      generated_at:
+                        type: string
+                        format: date-time
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2891,7 +2931,7 @@ components:
           format: uuid
         request_type:
           type: string
-          enum: [prediction, xai_recap, ocr]
+          enum: [prediction, xai_recap, ocr, xai_finance, xai_timeseries]
         source:
           type: string
           enum: [ai_model, statistical_fallback]

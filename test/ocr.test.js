@@ -274,7 +274,7 @@ function createOcrTestContext({ extractOcrImpl } = {}) {
   const idempotencyMiddleware = createIdempotencyMiddleware({
     store: createInMemoryIdempotencyStore(),
   });
-  const aiRateLimiter = createAiRateLimiter({ max: 100 });
+  const aiRateLimiter = createAiRateLimiter({ limit: 100 });
 
   const app = createApp({
     aiRepository,

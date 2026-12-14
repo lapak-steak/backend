@@ -14,18 +14,21 @@ function validateMenuImageUrl(value, helpers) {
   if (/^https?:\/\//i.test(value)) {
     try {
       const parsed = new URL(value);
-      if (parsed.hostname) {
+      const host = (parsed.hostname || '').toLowerCase();
+      const isLocalHttp =
+        parsed.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1');
+      if (parsed.hostname && (parsed.protocol === 'https:' || isLocalHttp)) {
         return value;
       }
     } catch {
       return helpers.message(
-        'image_url harus berupa URL http(s) yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
+        'image_url harus berupa URL https:// yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
       );
     }
   }
 
   return helpers.message(
-    'image_url harus berupa URL http(s) yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
+    'image_url harus berupa URL https:// yang valid atau path /menu/<nama>.(jpg|jpeg|png|webp)',
   );
 }
 
