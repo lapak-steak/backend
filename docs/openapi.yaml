@@ -881,6 +881,39 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /api/v1/stocks/mutations/{id}:
+    get:
+      tags: [Stocks]
+      summary: Detail satu mutasi stok by UUID (`owner` & `staff`)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidPathId'
+      responses:
+        '200':
+          description: Detail mutasi stok berhasil diambil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Detail mutasi stok berhasil diambil
+                  data:
+                    $ref: '#/components/schemas/StockMutation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # ============================================================================
   # 6. DASHBOARD & STREAMLIT DS (WAJIB MVP — FASE G & H)
   # ============================================================================
@@ -929,10 +962,18 @@ paths:
                         type: string
                         description: Estimasi nilai kerugian bahan terbuang dalam Rupiah (memakai harga beli batch atau harga acuan bahan)
                         example: '45000.00'
+                      total_used_value_period:
+                        type: string
+                        description: Estimasi nilai pemakaian bahan dalam Rupiah pada periode
+                        example: '485000.00'
                       waste_rate_pct:
                         type: number
-                        description: Persentase porsi bahan terbuang terhadap total (terpakai + terbuang) pada periode
+                        description: Persentase kerugian bahan terbuang berbasis nilai Rupiah (fallback qty jika seluruh harga acuan kosong)
                         example: 8.5
+                      waste_rate_basis:
+                        type: string
+                        enum: [value_rp, qty_fallback]
+                        example: value_rp
                       total_portions_sold_period:
                         type: integer
                         description: Total porsi menu terjual di kasir pada periode
@@ -2376,6 +2417,39 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/v1/finances/{id}:
+    get:
+      tags: [Finances]
+      summary: Detail satu catatan keuangan by UUID (`owner` & `staff`)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidPathId'
+      responses:
+        '200':
+          description: Detail catatan keuangan berhasil diambil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Detail catatan keuangan berhasil diambil
+                  data:
+                    $ref: '#/components/schemas/FinancialRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 # ==============================================================================
 # COMPONENTS (REUSABLE SECURITY, PARAMETERS, RESPONSES, & SCHEMAS)
 # ==============================================================================
@@ -2676,6 +2750,10 @@ components:
         base_unit:
           type: string
           example: kg
+        base_unit_locked:
+          type: boolean
+          description: Bernilai true jika bahan sudah memiliki riwayat batch, mutasi, atau resep
+          example: true
         shelf_life_days:
           type: integer
           example: 7
@@ -2684,7 +2762,16 @@ components:
           example: '3.000'
         current_stock:
           type: string
+          description: Stok layak pakai saat ini (hanya batch dengan expired_at > NOW())
           example: '7.500'
+        usable_stock:
+          type: string
+          description: Alias eksplisit untuk stok layak pakai (identik dengan current_stock)
+          example: '7.500'
+        expired_stock:
+          type: string
+          description: Total sisa fisik batch yang sudah melewati expired_at dan menunggu dicatat rusak (wasted)
+          example: '1.500'
         is_low_stock:
           type: boolean
           example: false

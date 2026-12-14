@@ -15,6 +15,7 @@ const { formatDecimal, formatMoney } = require('../src/utils/units');
 const {
   assertBaseUnitChangeAllowed,
   assertIngredientNotUsedInActiveMenus,
+  assertIngredientHasNoActiveStock,
 } = require('../src/services/ingredients/repositories/ingredientRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
@@ -571,6 +572,28 @@ describe('Ingredients Endpoints & Idempotency (Phase G)', () => {
         err.code === 'INGREDIENT_IN_ACTIVE_MENU' &&
         err.message.includes('Chicken Steak Double BBQ') &&
         err.message.includes('dan 1 menu lainnya'),
+    );
+  });
+
+  it('AUD-06 (Decision 2): assertIngredientHasNoActiveStock blocks deactivation (409 INGREDIENT_HAS_ACTIVE_STOCK) while remaining_qty > 0', async () => {
+    const emptyClient = {
+      async query() {
+        return { rows: [{ active_batches: 0, total_remaining: '0' }] };
+      },
+    };
+    await assertIngredientHasNoActiveStock(emptyClient, KENTANG_ID);
+
+    const stockedClient = {
+      async query() {
+        return { rows: [{ active_batches: 2, total_remaining: '3.500' }] };
+      },
+    };
+    await assert.rejects(
+      () => assertIngredientHasNoActiveStock(stockedClient, KENTANG_ID),
+      (err) =>
+        err.statusCode === 409 &&
+        err.code === 'INGREDIENT_HAS_ACTIVE_STOCK' &&
+        err.message.includes('2 batch stok aktif'),
     );
   });
 });

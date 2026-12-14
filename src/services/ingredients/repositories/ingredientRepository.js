@@ -15,7 +15,10 @@ const ORDER_BY_MAP = Object.freeze({
 const INGREDIENT_BASE_FROM = `
   FROM ingredients i
   LEFT JOIN (
-    SELECT ingredient_id, COALESCE(SUM(remaining_qty), 0) AS current_stock
+    SELECT
+      ingredient_id,
+      COALESCE(SUM(remaining_qty) FILTER (WHERE expired_at > NOW()), 0) AS current_stock,
+      COALESCE(SUM(remaining_qty) FILTER (WHERE expired_at <= NOW()), 0) AS expired_stock
     FROM stock_batches
     WHERE remaining_qty > 0
     GROUP BY ingredient_id
@@ -34,9 +37,15 @@ const INGREDIENT_SELECT_FIELDS = `
   i.name,
   i.category,
   i.base_unit,
+  (
+    EXISTS (SELECT 1 FROM stock_batches b_use WHERE b_use.ingredient_id = i.id)
+    OR EXISTS (SELECT 1 FROM stock_mutations m_use WHERE m_use.ingredient_id = i.id)
+    OR EXISTS (SELECT 1 FROM menu_recipes r_use WHERE r_use.ingredient_id = i.id)
+  ) AS base_unit_locked,
   i.shelf_life_days,
   i.min_stock_threshold,
   COALESCE(sb.current_stock, 0) AS current_stock,
+  COALESCE(sb.expired_stock, 0) AS expired_stock,
   i.storage_location,
   i.default_supplier,
   i.default_unit_cost,
@@ -69,6 +78,7 @@ function mapUniqueViolation(err) {
 
 function formatIngredientRow(row) {
   const currentStock = formatDecimal(row.current_stock ?? '0', 3);
+  const expiredStock = formatDecimal(row.expired_stock ?? '0', 3);
   const minStockThreshold = formatDecimal(row.min_stock_threshold ?? '0', 3);
 
   return {
@@ -76,9 +86,12 @@ function formatIngredientRow(row) {
     name: row.name,
     category: row.category,
     base_unit: row.base_unit,
+    base_unit_locked: Boolean(row.base_unit_locked),
     shelf_life_days: Number(row.shelf_life_days),
     min_stock_threshold: minStockThreshold,
     current_stock: currentStock,
+    usable_stock: currentStock,
+    expired_stock: expiredStock,
     is_low_stock: toMilliUnits(currentStock) < toMilliUnits(minStockThreshold),
     storage_location: row.storage_location,
     default_supplier: row.default_supplier,
@@ -245,7 +258,9 @@ async function createIngredient({
 
     return formatIngredientRow({
       ...rows[0],
+      base_unit_locked: false,
       current_stock: '0.000',
+      expired_stock: '0.000',
       latest_unit_cost: null,
     });
   } catch (err) {
@@ -377,6 +392,27 @@ async function assertIngredientNotUsedInActiveMenus(client, ingredientId) {
   }
 }
 
+async function assertIngredientHasNoActiveStock(client, ingredientId) {
+  const { rows } = await client.query(
+    `SELECT
+       COUNT(*)::int AS active_batches,
+       COALESCE(SUM(remaining_qty), 0) AS total_remaining
+     FROM stock_batches
+     WHERE ingredient_id = $1
+       AND remaining_qty > 0`,
+    [ingredientId],
+  );
+
+  const activeBatches = Number(rows[0]?.active_batches || 0);
+  if (activeBatches > 0) {
+    const totalRemaining = formatDecimal(rows[0]?.total_remaining ?? '0', 3);
+    throw new ConflictError(
+      `Bahan baku tidak dapat dinonaktifkan karena masih memiliki ${activeBatches} batch stok aktif (sisa ${totalRemaining}); catat pemakaian atau bahan rusak terlebih dahulu`,
+      { code: 'INGREDIENT_HAS_ACTIVE_STOCK' },
+    );
+  }
+}
+
 async function softDeleteIngredient({ id, updatedBy }) {
   const pool = requirePool();
   const client = await pool.connect();
@@ -395,6 +431,7 @@ async function softDeleteIngredient({ id, updatedBy }) {
     }
 
     await assertIngredientNotUsedInActiveMenus(client, id);
+    await assertIngredientHasNoActiveStock(client, id);
 
     const { rows } = await client.query(
       `UPDATE ingredients
@@ -420,6 +457,7 @@ async function softDeleteIngredient({ id, updatedBy }) {
 module.exports = {
   assertBaseUnitChangeAllowed,
   assertIngredientNotUsedInActiveMenus,
+  assertIngredientHasNoActiveStock,
   findAll,
   findById,
   createIngredient,

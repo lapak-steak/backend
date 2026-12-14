@@ -146,6 +146,9 @@ function createFakeStockRepository({ now = FIXED_NOW } = {}) {
       const offset = (page - 1) * limit;
       return { mutations: result.slice(offset, offset + limit), total };
     },
+    async findMutationById(id) {
+      return mutations.find((m) => m.id === id) || null;
+    },
     async recordManualMutation({
       ingredientId,
       type,
@@ -604,5 +607,36 @@ describe('Stocks & FIFO Endpoints (Phase G)', () => {
       }),
       'Belanja stok masuk: 2.000 kg Kentang',
     );
+  });
+
+  it('AUD-17: GET /api/v1/stocks/mutations/:id returns detail (200), rejects invalid UUID (400), and returns 404 MUTATION_NOT_FOUND', async () => {
+    const { app, ownerToken, staffToken } = createTestContext();
+
+    const created = await request(app)
+      .post('/api/v1/stocks/mutations')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({ ingredient_id: KENTANG_ID, type: 'in', qty: 3, unit_cost: 16000 });
+    assert.equal(created.statusCode, 201);
+    const mutationId = created.body.data.mutations[0].id;
+
+    const detail = await request(app)
+      .get(`/api/v1/stocks/mutations/${mutationId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    assert.equal(detail.statusCode, 200);
+    assert.equal(detail.body.data.id, mutationId);
+    assert.equal(detail.body.data.qty, '3.000');
+
+    const badUuid = await request(app)
+      .get('/api/v1/stocks/mutations/bukan-uuid')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(badUuid.statusCode, 400);
+    assert.equal(badUuid.body.code, 'VALIDATION_ERROR');
+
+    const missing = await request(app)
+      .get(`/api/v1/stocks/mutations/${crypto.randomUUID()}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.body.code, 'MUTATION_NOT_FOUND');
   });
 });

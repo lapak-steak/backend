@@ -322,6 +322,9 @@ function createPhaseITestContext() {
       state.finances.unshift(created);
       return created;
     },
+    async findById(id) {
+      return state.finances.find((r) => r.id === id) || null;
+    },
     async getSummary({ startDate, endDate } = {}) {
       const startMs = startDate ? new Date(witaStartOfDayIso(startDate)).getTime() : null;
       const endMs = endDate ? new Date(witaEndExclusiveIso(endDate)).getTime() : null;
@@ -695,5 +698,46 @@ describe('Phase I Endpoints: Menus, Cashier, & Finances', () => {
       () => assertValidCashierTotalCents(overflow),
       (err) => err.statusCode === 400 && err.code === 'VALIDATION_ERROR',
     );
+  });
+
+  it('AUD-17: GET /api/v1/finances/:id returns detail (200), keeps /finances/summary (200), rejects bad UUID (400), and returns 404', async () => {
+    const { app, ownerToken, staffToken } = createPhaseITestContext();
+
+    const created = await request(app)
+      .post('/api/v1/finances')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({
+        type: 'expense',
+        category: 'Operasional',
+        amount: 35000,
+        description: 'Beli gas detail test',
+      });
+    assert.equal(created.status, 201);
+    const recordId = created.body.data.id;
+
+    const detail = await request(app)
+      .get(`/api/v1/finances/${recordId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.data.id, recordId);
+    assert.equal(detail.body.data.amount, '35000.00');
+
+    const summaryStillWorks = await request(app)
+      .get('/api/v1/finances/summary')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(summaryStillWorks.status, 200);
+
+    const badUuid = await request(app)
+      .get('/api/v1/finances/bukan-uuid')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(badUuid.status, 400);
+    assert.equal(badUuid.body.code, 'VALIDATION_ERROR');
+
+    const missing = await request(app)
+      .get(`/api/v1/finances/${crypto.randomUUID()}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.code, 'FINANCE_RECORD_NOT_FOUND');
   });
 });

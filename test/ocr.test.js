@@ -197,9 +197,9 @@ function createOcrTestContext({ extractOcrImpl } = {}) {
       };
     },
 
-    async confirmOcrReceipt({ receiptId, items }) {
+    async confirmOcrReceipt({ receiptId, items, userId, userRole = 'owner' }) {
       const receipt = state.receipts.get(receiptId);
-      assertReceiptConfirmable(receipt);
+      assertReceiptConfirmable(receipt, { userId, userRole });
       if (state.confirmedReceiptIds.has(receiptId)) {
         throw new ConflictError('Hasil OCR struk ini sudah pernah dikonfirmasi sebelumnya', {
           code: 'RECEIPT_ALREADY_CONFIRMED',
@@ -698,5 +698,39 @@ describe('Phase I-B: OCR Photo Upload & Atomic Confirm Endpoints', () => {
 
     releaseOcr();
     await waitForOcrJob(app, ownerToken, uploadRes.body.data.job_id);
+  });
+
+  it('AUD-05: blocks staff from polling or confirming another user OCR receipt (403 FORBIDDEN) while allowing owner', async () => {
+    const { app, ownerToken, staffToken } = createOcrTestContext();
+
+    const ownerUpload = await request(app)
+      .post('/api/v1/ai/ocr')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .attach('receipt_image', VALID_PNG_1, { filename: 'owner-struk.png', contentType: 'image/png' });
+    assert.equal(ownerUpload.status, 202);
+    const { job_id: jobId, receipt_id: receiptId } = ownerUpload.body.data;
+    await waitForOcrJob(app, ownerToken, jobId);
+
+    const staffPollOther = await request(app)
+      .get(`/api/v1/jobs/${jobId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    assert.equal(staffPollOther.status, 403);
+    assert.equal(staffPollOther.body.code, 'FORBIDDEN');
+
+    const staffConfirmOther = await request(app)
+      .post(`/api/v1/ai/ocr/${receiptId}/confirm`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({ items: [{ ingredient_id: KENTANG_ID, qty: 1, unit_cost: 20000 }] });
+    assert.equal(staffConfirmOther.status, 403);
+    assert.equal(staffConfirmOther.body.code, 'FORBIDDEN');
+
+    const ownerConfirm = await request(app)
+      .post(`/api/v1/ai/ocr/${receiptId}/confirm`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({ items: [{ ingredient_id: KENTANG_ID, qty: 1, unit_cost: 20000 }] });
+    assert.equal(ownerConfirm.status, 201);
   });
 });

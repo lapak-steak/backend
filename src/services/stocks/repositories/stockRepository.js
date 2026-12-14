@@ -319,6 +319,34 @@ async function listMutations({
   };
 }
 
+async function findMutationById(id) {
+  const pool = requirePool();
+  const { rows } = await pool.query(
+    `SELECT
+       m.id,
+       m.ingredient_id,
+       i.name AS ingredient_name,
+       m.batch_id,
+       m.type,
+       m.qty,
+       m.source,
+       m.reference_type,
+       m.reference_id,
+       m.notes,
+       m.created_by,
+       u.full_name AS created_by_name,
+       m.created_at
+     FROM stock_mutations m
+     INNER JOIN ingredients i ON i.id = m.ingredient_id
+     INNER JOIN users u ON u.id = m.created_by
+     WHERE m.id = $1
+     LIMIT 1`,
+    [id],
+  );
+
+  return rows[0] ? formatMutationRow(rows[0]) : null;
+}
+
 async function deductBatchesFifo({
   client,
   ingredient,
@@ -584,7 +612,7 @@ async function recordManualMutation({
     const { rows: totalRows } = await client.query(
       `SELECT COALESCE(SUM(remaining_qty), 0) AS total_stock
        FROM stock_batches
-       WHERE ingredient_id = $1 AND remaining_qty > 0`,
+       WHERE ingredient_id = $1 AND remaining_qty > 0 AND expired_at > NOW()`,
       [ingredient.id],
     );
 
@@ -615,5 +643,6 @@ module.exports = {
   invalidateAiSmartCache,
   listBatches,
   listMutations,
+  findMutationById,
   recordManualMutation,
 };

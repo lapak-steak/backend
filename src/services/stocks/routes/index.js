@@ -5,6 +5,7 @@ const { validate } = require('../../../middlewares/validate');
 const {
   listBatchesQuerySchema,
   listMutationsQuerySchema,
+  mutationIdParamSchema,
   createMutationSchema,
 } = require('../validator/schema');
 const { createStockController } = require('../controller/stockController');
@@ -31,6 +32,14 @@ function createStockRouter({
     authorize('owner', 'staff'),
     validate(listMutationsQuerySchema, 'query'),
     controller.listMutations,
+  );
+
+  router.get(
+    '/stocks/mutations/:id',
+    authenticateMiddleware,
+    authorize('owner', 'staff'),
+    validate(mutationIdParamSchema, 'params'),
+    controller.getMutationById,
   );
 
   router.post(

@@ -53,6 +53,31 @@ function computeWasteRatePct(wastedQty, usedQty) {
   return Math.round((wastedMilli * 1000) / totalMilli) / 10;
 }
 
+function toBigIntCents(value) {
+  const formatted = formatMoney(value ?? '0') || '0.00';
+  const cents = BigInt(formatted.replace('.', ''));
+  return cents > 0n ? cents : 0n;
+}
+
+function computeValueBasedWasteRate({ wastedValue, usedValue, wastedQty, usedQty }) {
+  const wastedCents = toBigIntCents(wastedValue);
+  const usedCents = toBigIntCents(usedValue);
+  const totalCents = wastedCents + usedCents;
+
+  if (totalCents > 0n) {
+    const tenths = (wastedCents * 1000n + totalCents / 2n) / totalCents;
+    return {
+      wasteRatePct: Number(tenths) / 10,
+      basis: 'value_rp',
+    };
+  }
+
+  return {
+    wasteRatePct: computeWasteRatePct(wastedQty, usedQty),
+    basis: 'qty_fallback',
+  };
+}
+
 function formatTopMenuRow(row) {
   return {
     menu_id: row.menu_id,
@@ -102,6 +127,7 @@ async function getSummary({ startDate, endDate } = {}) {
            SELECT ingredient_id, COALESCE(SUM(remaining_qty), 0) AS current_stock
            FROM stock_batches
            WHERE remaining_qty > 0
+             AND expired_at > NOW()
            GROUP BY ingredient_id
          ) sb ON sb.ingredient_id = i.id
          WHERE i.is_active = true`,
@@ -121,7 +147,12 @@ async function getSummary({ startDate, endDate } = {}) {
              SUM(m.qty * COALESCE(sb.unit_cost, i.default_unit_cost, 0))
                FILTER (WHERE m.type = 'wasted'),
              0
-           ) AS total_wasted_value
+           ) AS total_wasted_value,
+           COALESCE(
+             SUM(m.qty * COALESCE(sb.unit_cost, i.default_unit_cost, 0))
+               FILTER (WHERE m.type = 'used'),
+             0
+           ) AS total_used_value
          FROM stock_mutations m
          INNER JOIN ingredients i ON i.id = m.ingredient_id
          LEFT JOIN stock_batches sb ON sb.id = m.batch_id
@@ -216,6 +247,13 @@ async function getSummary({ startDate, endDate } = {}) {
   const wastedStats = wastedRes.rows[0] || {};
   const salesStats = salesRes.rows[0] || {};
 
+  const wasteRate = computeValueBasedWasteRate({
+    wastedValue: wastedStats.total_wasted_value ?? '0',
+    usedValue: wastedStats.total_used_value ?? '0',
+    wastedQty: wastedStats.total_wasted_qty ?? '0',
+    usedQty: wastedStats.total_used_qty ?? '0',
+  });
+
   return {
     total_active_ingredients: ingredientStats.total_active_ingredients ?? 0,
     low_stock_count: ingredientStats.low_stock_count ?? 0,
@@ -223,10 +261,9 @@ async function getSummary({ startDate, endDate } = {}) {
     expired_batches_count: batchStats.expired_batches_count ?? 0,
     total_wasted_qty_period: formatDecimal(wastedStats.total_wasted_qty ?? '0', 3),
     total_wasted_value_period: formatMoney(wastedStats.total_wasted_value ?? '0'),
-    waste_rate_pct: computeWasteRatePct(
-      wastedStats.total_wasted_qty ?? '0',
-      wastedStats.total_used_qty ?? '0',
-    ),
+    total_used_value_period: formatMoney(wastedStats.total_used_value ?? '0'),
+    waste_rate_pct: wasteRate.wasteRatePct,
+    waste_rate_basis: wasteRate.basis,
     total_portions_sold_period: Number(salesStats.total_portions_sold ?? 0),
     total_transactions_period: Number(salesStats.total_transactions_period ?? 0),
     top_menus: topMenusRes.rows.map(formatTopMenuRow),
@@ -285,6 +322,7 @@ async function getAnalytics({ startDate, endDate, ingredientId } = {}) {
 module.exports = {
   formatRupiahDisplay,
   computeWasteRatePct,
+  computeValueBasedWasteRate,
   formatTopMenuRow,
   formatActivitySummary,
   getSummary,

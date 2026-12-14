@@ -112,6 +112,24 @@ async function findAll({
   };
 }
 
+async function findById(id) {
+  const pool = requirePool();
+  const { rows } = await pool.query(
+    `SELECT
+       fr.id, fr.type, fr.category, fr.amount, fr.description, fr.payment_method, fr.counterparty,
+       fr.source, fr.reference_type, fr.reference_id, fr.recorded_at, fr.created_by,
+       u.full_name AS created_by_name,
+       fr.created_at
+     FROM financial_records fr
+     LEFT JOIN users u ON u.id = fr.created_by
+     WHERE fr.id = $1
+     LIMIT 1`,
+    [id],
+  );
+
+  return rows[0] ? formatFinanceRow(rows[0]) : null;
+}
+
 async function createRecord({
   type,
   category,
@@ -206,6 +224,7 @@ async function getSummary({ startDate, endDate } = {}) {
 
 module.exports = {
   findAll,
+  findById,
   createRecord,
   getSummary,
   formatFinanceRow,

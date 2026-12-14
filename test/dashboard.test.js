@@ -11,7 +11,7 @@ const { createAuthenticate } = require('../src/middlewares/auth');
 const { signAccessToken } = require('../src/utils/jwt');
 const { DS_TOKEN_AUDIENCE, DS_TOKEN_ISSUER, signDsEmbedToken } = require('../src/utils/streamlit');
 const TEST_DS_SECRET = 'test-ds-dedicated-secret-minimum-32-characters-987654';
-const { computeWasteRatePct, formatTopMenuRow } = require('../src/services/dashboard/repositories/dashboardRepository');
+const { computeWasteRatePct, computeValueBasedWasteRate, formatTopMenuRow } = require('../src/services/dashboard/repositories/dashboardRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
@@ -292,5 +292,23 @@ describe('Dashboard Endpoints (Phase G & H)', () => {
         }),
       /DS_TOKEN_SECRET wajib dikonfigurasi terpisah/,
     );
+  });
+
+  it('AUD-07: computeValueBasedWasteRate computes Rupiah-based ratio without kg/pcs unit mixing and falls back when unpriced', () => {
+    const rpRate = computeValueBasedWasteRate({
+      wastedValue: '50000.00',
+      usedValue: '5000.00',
+      wastedQty: '1.000',
+      usedQty: '10.000',
+    });
+    assert.deepEqual(rpRate, { wasteRatePct: 90.9, basis: 'value_rp' });
+
+    const fallbackRate = computeValueBasedWasteRate({
+      wastedValue: '0.00',
+      usedValue: '0.00',
+      wastedQty: '1.000',
+      usedQty: '3.000',
+    });
+    assert.deepEqual(fallbackRate, { wasteRatePct: 25, basis: 'qty_fallback' });
   });
 });

@@ -43,9 +43,14 @@ const financeSummaryQuerySchema = Joi.object({
   end_date: Joi.string().custom(validateCalendarDate).optional(),
 }).custom(validateDateRange);
 
+const financeIdParamSchema = Joi.object({
+  id: Joi.string().uuid().required(),
+});
+
 module.exports = {
   FINANCE_SORT_WHITELIST,
   listFinancesQuerySchema,
+  financeIdParamSchema,
   createFinanceBodySchema,
   financeSummaryQuerySchema,
 };

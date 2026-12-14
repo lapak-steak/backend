@@ -1,5 +1,6 @@
 const express = require('express');
 const { authenticate, authorize } = require('../../../middlewares/auth');
+const { requireIdempotencyKey } = require('../../../middlewares/idempotency');
 const { validate } = require('../../../middlewares/validate');
 const {
   userIdParamSchema,
@@ -9,7 +10,11 @@ const {
 } = require('../validator/schema');
 const { createUserController } = require('../controller/userController');
 
-function createUserRouter({ repository, authenticateMiddleware = authenticate } = {}) {
+function createUserRouter({
+  repository,
+  authenticateMiddleware = authenticate,
+  idempotencyMiddleware = requireIdempotencyKey,
+} = {}) {
   const router = express.Router();
   const controller = createUserController({ repository });
 
@@ -28,6 +33,7 @@ function createUserRouter({ repository, authenticateMiddleware = authenticate } 
     authenticateMiddleware,
     authorize('owner'),
     validate(createUserSchema, 'body'),
+    idempotencyMiddleware,
     controller.createUser,
   );
 

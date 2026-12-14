@@ -1,3 +1,4 @@
+const { NotFoundError } = require('../../../exceptions');
 const { sendSuccess } = require('../../../utils/response');
 const stockRepository = require('../repositories/stockRepository');
 
@@ -108,9 +109,25 @@ function createStockController({ repository = stockRepository } = {}) {
     });
   }
 
+  async function getMutationById(req, res) {
+    const mutation = await repository.findMutationById(req.params.id);
+    if (!mutation) {
+      throw new NotFoundError('Riwayat mutasi stok tidak ditemukan', {
+        code: 'MUTATION_NOT_FOUND',
+      });
+    }
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Detail mutasi stok berhasil diambil',
+      data: mutation,
+    });
+  }
+
   return {
     listBatches,
     listMutations,
+    getMutationById,
     createMutation,
   };
 }

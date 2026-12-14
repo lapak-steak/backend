@@ -10,6 +10,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { ConflictError } = require('../src/exceptions');
 const { createAuthenticate } = require('../src/middlewares/auth');
+const { createIdempotencyMiddleware } = require('../src/middlewares/idempotency');
 const {
   JWT_ALGORITHM,
   JWT_ISSUER,
@@ -126,14 +127,54 @@ function createFakeUserRepository() {
   };
 }
 
+function createInMemoryIdempotencyStore() {
+  const records = new Map();
+  return {
+    async claim({ userId, key, endpoint, requestHash }) {
+      const ck = `${userId}:${key}`;
+      const existing = records.get(ck);
+      if (existing) {
+        return { claimed: false, existing: { ...existing } };
+      }
+      records.set(ck, {
+        endpoint,
+        request_hash: requestHash,
+        status: 'processing',
+        response_status: null,
+        response_body: null,
+      });
+      return { claimed: true, existing: null };
+    },
+    async complete({ userId, key, responseStatus, responseBody }) {
+      const existing = records.get(`${userId}:${key}`);
+      if (existing && existing.status === 'processing') {
+        existing.status = 'completed';
+        existing.response_status = responseStatus;
+        existing.response_body = responseBody;
+      }
+    },
+    async release({ userId, key }) {
+      const ck = `${userId}:${key}`;
+      const existing = records.get(ck);
+      if (existing && existing.status === 'processing') {
+        records.delete(ck);
+      }
+    },
+  };
+}
+
 function createTestContext() {
   const userRepo = createFakeUserRepository();
   const authenticateMiddleware = createAuthenticate({
     findUserById: (id) => userRepo.findById(id),
   });
+  const idempotencyMiddleware = createIdempotencyMiddleware({
+    store: createInMemoryIdempotencyStore(),
+  });
   const app = createApp({
     userRepository: userRepo,
     authenticateMiddleware,
+    idempotencyMiddleware,
   });
 
   const ownerToken = signAccessToken(userRepo.users[0]).token;
@@ -253,24 +294,49 @@ describe('Users & RBAC Endpoints (Phase F)', () => {
     assert.equal(samePass.statusCode, 400);
     assert.equal(samePass.body.code, 'VALIDATION_ERROR');
 
-    const created = await request(app)
+    const missingIdem = await request(app)
       .post('/api/v1/users')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
         username: 'kasir_baru',
         password: 'PasswordKasir123!',
         full_name: 'Kasir Baru',
-        is_admin: true,
       });
+    assert.equal(missingIdem.statusCode, 400);
+    assert.equal(missingIdem.body.code, 'INVALID_IDEMPOTENCY_KEY');
+
+    const createKey = crypto.randomUUID();
+    const createPayload = {
+      username: 'kasir_baru',
+      password: 'PasswordKasir123!',
+      full_name: 'Kasir Baru',
+      is_admin: true,
+    };
+
+    const created = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', createKey)
+      .send(createPayload);
     assert.equal(created.statusCode, 201);
     assert.equal(created.body.data.username, 'kasir_baru');
     assert.equal(created.body.data.role, 'staff');
     assert.equal(created.body.data.is_admin, undefined);
     assert.equal(created.body.data.password_hash, undefined);
 
+    const replayed = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', createKey)
+      .send(createPayload);
+    assert.equal(replayed.statusCode, 201);
+    assert.equal(replayed.headers['idempotency-replayed'], 'true');
+    assert.equal(replayed.body.data.id, created.body.data.id);
+
     const duplicate = await request(app)
       .post('/api/v1/users')
       .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
       .send({
         username: 'KASIR_BARU',
         password: 'PasswordKasir123!',

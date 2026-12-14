@@ -51,6 +51,7 @@ function createApiV1Router({
     createUserRouter({
       repository: userRepository,
       authenticateMiddleware,
+      idempotencyMiddleware,
     }),
   );
   router.use(

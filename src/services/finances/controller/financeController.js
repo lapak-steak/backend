@@ -1,3 +1,4 @@
+const { NotFoundError } = require('../../../exceptions');
 const { sendSuccess } = require('../../../utils/response');
 const financeRepository = require('../repositories/financeRepository');
 
@@ -81,8 +82,24 @@ function createFinanceController({ repository = financeRepository } = {}) {
     });
   }
 
+  async function getFinanceById(req, res) {
+    const record = await repository.findById(req.params.id);
+    if (!record) {
+      throw new NotFoundError('Catatan keuangan tidak ditemukan', {
+        code: 'FINANCE_RECORD_NOT_FOUND',
+      });
+    }
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Detail catatan keuangan berhasil diambil',
+      data: record,
+    });
+  }
+
   return {
     listFinances,
+    getFinanceById,
     createFinance,
     getFinanceSummary,
   };

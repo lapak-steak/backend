@@ -1,6 +1,6 @@
-﻿const env = require('../../../config/env');
+const env = require('../../../config/env');
 const logger = require('../../../config/logger');
-const { InvariantError, NotFoundError, TooManyRequestsError } = require('../../../exceptions');
+const { AuthorizationError, InvariantError, NotFoundError, TooManyRequestsError } = require('../../../exceptions');
 const { sendSuccess } = require('../../../utils/response');
 const { addCalendarDays, getWitaDateString, MS_PER_DAY } = require('../../../utils/expiry');
 const { formatDecimal } = require('../../../utils/units');
@@ -497,7 +497,9 @@ function createAiController({
       const refreshedMs = new Date(latest.completed_at || latest.created_at).getTime();
       const ageMs = now.getTime() - refreshedMs;
       const withinSchedule = ageMs < scheduleDays * MS_PER_DAY;
-      const dateMatches = !requestedDate || latest.response_data?.target_date === requestedDate;
+      const latestTargetDate =
+        latest.response_data?.target_date || latest.input_payload?.target_date || null;
+      const dateMatches = latestTargetDate === targetDate;
 
       if (withinSchedule && dateMatches) {
         return sendSuccess(res, {
@@ -916,6 +918,7 @@ function createAiController({
       notes: req.body.notes ?? null,
       items: req.body.items,
       userId: req.user.id,
+      userRole: req.user.role,
     });
 
     return sendSuccess(res, {
@@ -932,6 +935,12 @@ function createAiController({
     if (!job) {
       throw new NotFoundError('Job tidak ditemukan', {
         code: 'JOB_NOT_FOUND',
+      });
+    }
+
+    if (req.user.role !== 'owner' && job.user_id && job.user_id !== req.user.id) {
+      throw new AuthorizationError('Anda tidak memiliki akses untuk melihat job milik pengguna lain', {
+        code: 'FORBIDDEN',
       });
     }
 

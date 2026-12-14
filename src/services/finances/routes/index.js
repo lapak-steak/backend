@@ -1,9 +1,10 @@
-﻿const express = require('express');
+const express = require('express');
 const { authenticate, authorize } = require('../../../middlewares/auth');
 const { requireIdempotencyKey } = require('../../../middlewares/idempotency');
 const { validate } = require('../../../middlewares/validate');
 const {
   listFinancesQuerySchema,
+  financeIdParamSchema,
   createFinanceBodySchema,
   financeSummaryQuerySchema,
 } = require('../validator/schema');
@@ -40,6 +41,14 @@ function createFinanceRouter({
     authorize('owner', 'staff'),
     validate(financeSummaryQuerySchema, 'query'),
     controller.getFinanceSummary,
+  );
+
+  router.get(
+    '/finances/:id',
+    authenticateMiddleware,
+    authorize('owner', 'staff'),
+    validate(financeIdParamSchema, 'params'),
+    controller.getFinanceById,
   );
 
   return router;

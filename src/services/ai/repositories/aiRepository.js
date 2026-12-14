@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { getPool } = require('../../../config/database');
 const env = require('../../../config/env');
 const {
+  AuthorizationError,
   ConflictError,
   InvariantError,
   NotFoundError,
@@ -708,11 +709,18 @@ async function completeOcrJob({
   }
 }
 
-function assertReceiptConfirmable(receipt) {
+function assertReceiptConfirmable(receipt, { userId = null, userRole = 'owner' } = {}) {
   if (!receipt) {
     throw new NotFoundError('Data struk tidak ditemukan', {
       code: 'RECEIPT_NOT_FOUND',
     });
+  }
+
+  if (userRole !== 'owner' && userId && receipt.uploaded_by && receipt.uploaded_by !== userId) {
+    throw new AuthorizationError(
+      'Anda tidak memiliki akses untuk mengonfirmasi struk milik pengguna lain',
+      { code: 'FORBIDDEN' },
+    );
   }
 
   if (receipt.status === 'failed') {
@@ -736,6 +744,7 @@ async function confirmOcrReceipt({
   notes = null,
   items,
   userId,
+  userRole = 'owner',
 }) {
   const pool = requirePool();
   const client = await pool.connect();
@@ -752,7 +761,7 @@ async function confirmOcrReceipt({
     );
 
     const receipt = receiptRows[0];
-    assertReceiptConfirmable(receipt);
+    assertReceiptConfirmable(receipt, { userId, userRole });
 
     const { rows: existingConfirmRows } = await client.query(
       `SELECT 1

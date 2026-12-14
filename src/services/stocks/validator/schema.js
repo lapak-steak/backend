@@ -86,11 +86,16 @@ const createMutationSchema = Joi.object({
   return value;
 });
 
+const mutationIdParamSchema = Joi.object({
+  id: Joi.string().uuid().required(),
+});
+
 module.exports = {
   BATCH_SORT_WHITELIST,
   MUTATION_SORT_WHITELIST,
   validateCalendarDate,
   listBatchesQuerySchema,
   listMutationsQuerySchema,
+  mutationIdParamSchema,
   createMutationSchema,
 };

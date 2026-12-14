@@ -1041,4 +1041,47 @@ describe('AI & Jobs Endpoints (Phase H)', () => {
     assert.equal(offlineRes.body.data.budget_overview.has_unpriced_items, true);
     assert.ok(offlineRes.body.data.shopping_bullets.length >= 1);
   });
+
+  it('AUD-05: GET /api/v1/jobs/:job_id blocks staff from accessing another user job (403) while allowing owner', async () => {
+    const { app, ownerToken, staffToken } = createTestContext();
+
+    const ownerPred = await request(app)
+      .post('/api/v1/ai/predict')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    assert.equal(ownerPred.statusCode, 200);
+    const ownerJobId = ownerPred.body.data.history_id;
+
+    const staffBlocked = await request(app)
+      .get(`/api/v1/jobs/${ownerJobId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    assert.equal(staffBlocked.statusCode, 403);
+    assert.equal(staffBlocked.body.code, 'FORBIDDEN');
+
+    const ownerAllowed = await request(app)
+      .get(`/api/v1/jobs/${ownerJobId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(ownerAllowed.statusCode, 200);
+  });
+
+  it('AUD-31: GET /api/v1/ai/predict/latest refreshes automatically after WITA midnight even within 24h', async () => {
+    const { app, advanceHours, ownerToken } = createTestContext({ scheduleDays: 1 });
+
+    // 2026-12-06 09:00 WITA -> target_date 2026-12-07
+    const day1 = await request(app)
+      .post('/api/v1/ai/predict')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    assert.equal(day1.statusCode, 200);
+    assert.equal(day1.body.data.target_date, '2026-12-07');
+
+    // Maju 16 jam -> 2026-12-07 01:00 WITA (masih < 24 jam, namun sudah lewat 00:00 WITA)
+    advanceHours(16);
+    const afterMidnight = await request(app)
+      .get('/api/v1/ai/predict/latest')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    assert.equal(afterMidnight.statusCode, 200);
+    assert.equal(afterMidnight.body.data.cached, false);
+    assert.equal(afterMidnight.body.data.target_date, '2026-12-08');
+  });
 });
