@@ -3,26 +3,41 @@ const { Client } = require('pg');
 const { runner } = require('node-pg-migrate');
 const env = require('../config/env');
 const logger = require('../config/logger');
+const { buildPgSslConfig } = require('../config/dbSsl');
 
-function shouldUseSsl(connectionString) {
-  if (!connectionString) return false;
-  if (connectionString.includes('sslmode=disable')) return false;
-  const isLocal =
-    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-  return !isLocal;
+function assertDirectMigrationUrl(connectionString) {
+  if (!connectionString) {
+    throw new Error('DIRECT_URL atau DATABASE_URL belum dikonfigurasi pada file .env');
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    return true;
+  }
+
+  const isPoolerPort = parsed.port === '6543';
+  const hasPgBouncerParam = parsed.searchParams.get('pgbouncer') === 'true';
+
+  if (isPoolerPort || hasPgBouncerParam) {
+    throw new Error(
+      'Migrasi DDL tidak boleh dijalankan lewat Transaction Pooler (:6543 / pgbouncer=true). Gunakan DIRECT_URL koneksi langsung port :5432.',
+    );
+  }
+
+  return true;
 }
 
 async function runMigrations() {
   const direction = process.argv[2] === 'down' ? 'down' : 'up';
   const connectionString = env.directUrl || env.databaseUrl;
 
-  if (!connectionString) {
-    throw new Error('DIRECT_URL atau DATABASE_URL belum dikonfigurasi pada file .env');
-  }
+  assertDirectMigrationUrl(connectionString);
 
   const client = new Client({
     connectionString,
-    ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : false,
+    ssl: buildPgSslConfig(connectionString),
   });
 
   await client.connect();
@@ -54,7 +69,14 @@ async function runMigrations() {
   }
 }
 
-runMigrations().catch((err) => {
-  logger.error({ err }, 'Database migration failed');
-  process.exit(1);
-});
+if (require.main === module) {
+  runMigrations().catch((err) => {
+    logger.error({ err }, 'Database migration failed');
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  assertDirectMigrationUrl,
+  runMigrations,
+};

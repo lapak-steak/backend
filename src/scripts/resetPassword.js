@@ -81,6 +81,7 @@ async function resetUserPassword({
     await client.query(
       `UPDATE users
        SET password_hash = $2,
+           password_changed_at = NOW(),
            updated_at = NOW()
        WHERE id = $1`,
       [user.id, passwordHash],

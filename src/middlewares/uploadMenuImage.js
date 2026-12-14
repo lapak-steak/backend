@@ -5,6 +5,7 @@ const {
   ALLOWED_IMAGE_MIMES,
   detectImageMimeFromMagicBytes,
 } = require('./uploadReceipt');
+const { stripImageMetadata } = require('../utils/stripImageMetadata');
 
 const MAX_MENU_IMAGE_SIZE_BYTES = 512 * 1024; // 512 KB
 
@@ -72,13 +73,14 @@ function uploadMenuImageMiddleware(req, res, next) {
     }
 
     const ext = ALLOWED_IMAGE_MIMES[detectedMime];
-    const imageHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+    const sanitizedBuffer = stripImageMetadata(req.file.buffer, detectedMime);
+    const imageHash = crypto.createHash('sha256').update(sanitizedBuffer).digest('hex');
     const objectPath = `${crypto.randomUUID()}.${ext}`;
 
     req.menuImageUpload = {
-      buffer: req.file.buffer,
+      buffer: sanitizedBuffer,
       mimeType: detectedMime,
-      sizeBytes: req.file.buffer.length,
+      sizeBytes: sanitizedBuffer.length,
       imageHash,
       objectPath,
     };

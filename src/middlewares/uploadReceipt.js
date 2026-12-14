@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const multer = require('multer');
 const { ClientError, InvariantError } = require('../exceptions');
+const { stripImageMetadata } = require('../utils/stripImageMetadata');
 
 const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -108,14 +109,15 @@ function uploadReceiptMiddleware(req, res, next) {
     }
 
     const ext = ALLOWED_IMAGE_MIMES[detectedMime];
-    const receiptHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+    const sanitizedBuffer = stripImageMetadata(req.file.buffer, detectedMime);
+    const receiptHash = crypto.createHash('sha256').update(sanitizedBuffer).digest('hex');
     // Foto struk diproses in-memory; penanda non-null memenuhi constraint NOT NULL receipt_uploads.storage_path.
     const storagePath = `memory://ocr/${crypto.randomUUID()}.${ext}`;
 
     req.receiptUpload = {
-      buffer: req.file.buffer,
+      buffer: sanitizedBuffer,
       mimeType: detectedMime,
-      sizeBytes: req.file.buffer.length,
+      sizeBytes: sanitizedBuffer.length,
       receiptHash,
       storagePath,
     };

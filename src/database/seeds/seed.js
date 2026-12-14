@@ -2,16 +2,20 @@ const bcrypt = require('bcryptjs');
 const { Client } = require('pg');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
+const { buildPgSslConfig } = require('../../config/dbSsl');
 const { DS_INGREDIENTS, DS_MENUS, buildStarterBatches } = require('./dsMasterData');
 
 const SALT_ROUNDS = 10;
+const ALLOWED_SEED_MODES = new Set(['demo', 'production']);
 
-function shouldUseSsl(connectionString) {
-  if (!connectionString) return false;
-  if (connectionString.includes('sslmode=disable')) return false;
-  const isLocal =
-    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-  return !isLocal;
+function resolveSeedMode(rawMode = process.env.SEED_MODE) {
+  const normalized = String(rawMode || 'demo').trim().toLowerCase();
+  if (!ALLOWED_SEED_MODES.has(normalized)) {
+    throw new Error(
+      `SEED_MODE tidak valid ("${rawMode}"). Gunakan "demo" atau "production".`,
+    );
+  }
+  return normalized;
 }
 
 async function ensureUser(client, { username, email, password, full_name, role, updated_by = null }) {
@@ -95,17 +99,24 @@ async function seedDatabase() {
     throw new Error('DIRECT_URL atau DATABASE_URL belum dikonfigurasi pada file .env');
   }
 
+  const seedMode = resolveSeedMode(process.env.SEED_MODE);
   const ownerPassword = String(process.env.SEED_OWNER_PASSWORD || '').trim();
   const staffPassword = String(process.env.SEED_STAFF_PASSWORD || '').trim();
-  if (ownerPassword.length < 8 || staffPassword.length < 8) {
+
+  if (ownerPassword.length < 8) {
     throw new Error(
-      'SEED_OWNER_PASSWORD dan SEED_STAFF_PASSWORD wajib diisi di environment (minimal 8 karakter) sebelum menjalankan seed',
+      'SEED_OWNER_PASSWORD wajib diisi di environment (minimal 8 karakter) sebelum menjalankan seed',
+    );
+  }
+  if (seedMode === 'demo' && staffPassword.length < 8) {
+    throw new Error(
+      'SEED_STAFF_PASSWORD wajib diisi di environment (minimal 8 karakter) pada SEED_MODE=demo',
     );
   }
 
   const client = new Client({
     connectionString,
-    ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : false,
+    ssl: buildPgSslConfig(connectionString),
   });
 
   await client.connect();
@@ -121,14 +132,18 @@ async function seedDatabase() {
       role: 'owner',
     });
 
-    const staff = await ensureUser(client, {
-      username: 'budi',
-      email: null,
-      password: staffPassword,
-      full_name: 'Budi Santoso',
-      role: 'staff',
-      updated_by: owner.id,
-    });
+    let staffCreated = 0;
+    if (seedMode === 'demo') {
+      const staff = await ensureUser(client, {
+        username: 'budi',
+        email: null,
+        password: staffPassword,
+        full_name: 'Budi Santoso',
+        role: 'staff',
+        updated_by: owner.id,
+      });
+      staffCreated = Number(staff.created);
+    }
 
     const ingredientMap = new Map();
     let ingredientsCreated = 0;
@@ -161,46 +176,48 @@ async function seedDatabase() {
       }
     }
 
-    const batchCountRes = await client.query('SELECT COUNT(*)::int AS count FROM stock_batches');
     let batchesCreated = 0;
+    if (seedMode === 'demo') {
+      const batchCountRes = await client.query('SELECT COUNT(*)::int AS count FROM stock_batches');
 
-    if (batchCountRes.rows[0].count === 0) {
-      const starterBatches = buildStarterBatches();
+      if (batchCountRes.rows[0].count === 0) {
+        const starterBatches = buildStarterBatches();
 
-      for (const entry of starterBatches) {
-        const ingredient = ingredientMap.get(entry.name);
-        if (!ingredient) continue;
+        for (const entry of starterBatches) {
+          const ingredient = ingredientMap.get(entry.name);
+          if (!ingredient) continue;
 
-        const batchRes = await client.query(
-          `INSERT INTO stock_batches (
-             ingredient_id, initial_qty, remaining_qty, unit_cost,
-             received_at, expired_at, created_by
-           )
-           VALUES (
-             $1, $2, $2, $3,
-             NOW() - ($4 * INTERVAL '1 day'),
-             NOW() + (($5 - $4) * INTERVAL '1 day'),
-             $6
-           )
-           RETURNING id`,
-          [
-            ingredient.id,
-            entry.qty,
-            ingredient.default_unit_cost,
-            entry.daysAgo,
-            entry.shelfDays,
-            owner.id,
-          ],
-        );
+          const batchRes = await client.query(
+            `INSERT INTO stock_batches (
+               ingredient_id, initial_qty, remaining_qty, unit_cost,
+               received_at, expired_at, created_by
+             )
+             VALUES (
+               $1, $2, $2, $3,
+               NOW() - ($4 * INTERVAL '1 day'),
+               NOW() + (($5 - $4) * INTERVAL '1 day'),
+               $6
+             )
+             RETURNING id`,
+            [
+              ingredient.id,
+              entry.qty,
+              ingredient.default_unit_cost,
+              entry.daysAgo,
+              entry.shelfDays,
+              owner.id,
+            ],
+          );
 
-        await client.query(
-          `INSERT INTO stock_mutations (
-             ingredient_id, batch_id, type, qty, source, notes, created_by
-           )
-           VALUES ($1, $2, 'in', $3, 'manual', $4, $5)`,
-          [ingredient.id, batchRes.rows[0].id, entry.qty, entry.notes, owner.id],
-        );
-        batchesCreated += 1;
+          await client.query(
+            `INSERT INTO stock_mutations (
+               ingredient_id, batch_id, type, qty, source, notes, created_by
+             )
+             VALUES ($1, $2, 'in', $3, 'manual', $4, $5)`,
+            [ingredient.id, batchRes.rows[0].id, entry.qty, entry.notes, owner.id],
+          );
+          batchesCreated += 1;
+        }
       }
     }
 
@@ -208,7 +225,8 @@ async function seedDatabase() {
 
     logger.info(
       {
-        usersCreated: Number(owner.created) + Number(staff.created),
+        seedMode,
+        usersCreated: Number(owner.created) + staffCreated,
         ingredientsCreated,
         menusCreated,
         recipesCreated,
@@ -224,7 +242,14 @@ async function seedDatabase() {
   }
 }
 
-seedDatabase().catch((err) => {
-  logger.error({ err }, 'Database seed failed');
-  process.exit(1);
-});
+if (require.main === module) {
+  seedDatabase().catch((err) => {
+    logger.error({ err }, 'Database seed failed');
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  resolveSeedMode,
+  seedDatabase,
+};

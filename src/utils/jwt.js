@@ -31,6 +31,7 @@ function signAccessToken(user, { secret, expiresInSeconds = env.jwtAccessTtlSeco
     expiresIn: expiresInSeconds,
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
+    jwtid: crypto.randomUUID(),
   });
 
   return {

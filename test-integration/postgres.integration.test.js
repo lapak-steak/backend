@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const request = require('supertest');
 const env = require('../src/config/env');
-const { getPool, closeDatabase } = require('../src/config/database');
+const { getPool, cleanupExpiredRecords, closeDatabase } = require('../src/config/database');
 const { createApp } = require('../src/app');
 const { createPostgresIdempotencyStore } = require('../src/middlewares/idempotency');
 const aiRepository = require('../src/services/ai/repositories/aiRepository');
@@ -536,5 +536,124 @@ describe('Real PostgreSQL Integration Suite (AUD-26)', () => {
       .send({ items: [{ ingredient_id: buncisId, qty: 1, unit_cost: 50000 }] });
     assert.equal(doubleConfirm.status, 409);
     assert.equal(doubleConfirm.body.code, 'RECEIPT_ALREADY_CONFIRMED');
+  });
+
+  it('verifies Migration 004 indexes, app_backend least-privilege role, instant JWT revocation, and 90-day AI pruning (AUD-28, AUD-29, AUD-38, AUD-42)', async () => {
+    // 1) Verifikasi 4 performance indexes Migrasi 004
+    const expectedIndexes = [
+      'idx_stock_batches_ing_expired_active',
+      'idx_stock_mutations_type_created',
+      'idx_ai_history_cleanup_finished',
+      'idx_receipt_uploads_status_created',
+    ];
+    const { rows: idxRows } = await pool.query(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY($1::text[])`,
+      [expectedIndexes],
+    );
+    assert.equal(idxRows.length, 4, `Expected 4 new indexes, found ${idxRows.length}`);
+
+    // 2) Verifikasi role app_backend least-privilege (NOLOGIN, non-superuser, tanpa CREATE schema, 13 kebijakan RLS)
+    const { rows: roleRows } = await pool.query(
+      `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+              has_schema_privilege('app_backend', 'public', 'CREATE') AS can_create_schema,
+              has_table_privilege('app_backend', 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS can_dml_users,
+              has_table_privilege('app_backend', 'public.v_daily_financial_summary', 'SELECT') AS can_select_view
+       FROM pg_roles
+       WHERE rolname = 'app_backend'`,
+    );
+    assert.equal(roleRows.length, 1);
+    assert.equal(roleRows[0].rolcanlogin, false);
+    assert.equal(roleRows[0].rolsuper, false);
+    assert.equal(roleRows[0].rolcreatedb, false);
+    assert.equal(roleRows[0].rolcreaterole, false);
+    assert.equal(roleRows[0].can_create_schema, false);
+    assert.equal(roleRows[0].can_dml_users, true);
+    assert.equal(roleRows[0].can_select_view, true);
+
+    const { rows: policyRows } = await pool.query(
+      `SELECT tablename FROM pg_policies
+       WHERE schemaname = 'public' AND policyname = 'p_app_backend_all'`,
+    );
+    assert.equal(policyRows.length, 13, `Expected 13 RLS policies for app_backend, got ${policyRows.length}`);
+
+    // 3) Verifikasi instant Access JWT revocation via password_changed_at (AUD-42)
+    const tempUsername = `pr29_${crypto.randomUUID().slice(0, 8)}`;
+    const createdUser = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({
+        username: tempUsername,
+        full_name: 'Staf Uji PR29',
+        role: 'staff',
+        password: 'StafInit#2026!',
+      });
+    assert.equal(createdUser.status, 201);
+    const tempUserId = createdUser.body.data.id;
+
+    const firstLogin = await request(app)
+      .post('/api/v1/authentications')
+      .send({ username: tempUsername, password: 'StafInit#2026!' });
+    assert.equal(firstLogin.status, 201);
+    const oldToken = firstLogin.body.data.access_token;
+
+    const meBefore = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${oldToken}`);
+    assert.equal(meBefore.status, 200);
+
+    // Tunggu >1 detik agar detik iat JWT lama pasti lebih kecil dari NOW() password_changed_at
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+
+    const pwUpdate = await request(app)
+      .patch(`/api/v1/users/${tempUserId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ password: 'StafBaru#2026!' });
+    assert.equal(pwUpdate.status, 200);
+
+    const meRevoked = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${oldToken}`);
+    assert.equal(meRevoked.status, 401);
+    assert.equal(meRevoked.body.code, 'TOKEN_REVOKED');
+
+    const secondLogin = await request(app)
+      .post('/api/v1/authentications')
+      .send({ username: tempUsername, password: 'StafBaru#2026!' });
+    assert.equal(secondLogin.status, 201);
+
+    const meAfter = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${secondLogin.body.data.access_token}`);
+    assert.equal(meAfter.status, 200);
+
+    // 4) Verifikasi pruning 90 hari ai_recommendations_history (AUD-29)
+    const oldHist = await pool.query(
+      `INSERT INTO ai_recommendations_history (user_id, request_type, input_payload, status, created_at)
+       VALUES ($1, 'prediction', '{}'::jsonb, 'succeeded', NOW() - INTERVAL '95 days')
+       RETURNING id`,
+      [ownerId],
+    );
+    const recentHist = await pool.query(
+      `INSERT INTO ai_recommendations_history (user_id, request_type, input_payload, status, created_at)
+       VALUES ($1, 'prediction', '{}'::jsonb, 'succeeded', NOW())
+       RETURNING id`,
+      [ownerId],
+    );
+
+    const cleanupRes = await cleanupExpiredRecords(pool);
+    assert.equal(cleanupRes.skipped, false);
+    assert.ok(cleanupRes.deletedAiHistory >= 1);
+
+    const checkOld = await pool.query(
+      'SELECT id FROM ai_recommendations_history WHERE id = $1',
+      [oldHist.rows[0].id],
+    );
+    const checkRecent = await pool.query(
+      'SELECT id FROM ai_recommendations_history WHERE id = $1',
+      [recentHist.rows[0].id],
+    );
+    assert.equal(checkOld.rows.length, 0);
+    assert.equal(checkRecent.rows.length, 1);
   });
 });

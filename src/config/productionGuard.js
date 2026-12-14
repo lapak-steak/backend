@@ -38,6 +38,10 @@ function assertProductionConfig(config) {
     problems.push('DATABASE_URL wajib diisi di lingkungan produksi');
   }
 
+  if (config.dbSslRejectUnauthorized === false) {
+    problems.push('DB_SSL_REJECT_UNAUTHORIZED tidak boleh false di lingkungan produksi');
+  }
+
   if (!config.jwtAccessSecret || config.jwtAccessSecret.length < MIN_SECRET_LENGTH) {
     problems.push(`JWT_ACCESS_SECRET wajib diisi minimal ${MIN_SECRET_LENGTH} karakter`);
   } else if (isWeakPlaceholder(config.jwtAccessSecret)) {

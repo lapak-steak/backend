@@ -42,7 +42,12 @@ server.headersTimeout = env.serverHeadersTimeoutMs;
 async function runMaintenanceCleanup() {
   try {
     const result = await cleanupExpiredRecords();
-    if (!result.skipped && (result.deletedIdempotencyKeys > 0 || result.deletedAuthTokens > 0)) {
+    if (
+      !result.skipped &&
+      (result.deletedIdempotencyKeys > 0 ||
+        result.deletedAuthTokens > 0 ||
+        result.deletedAiHistory > 0)
+    ) {
       logger.info(result, 'Expired temporary database records cleaned up');
     }
   } catch (err) {

@@ -9,7 +9,7 @@ async function defaultFindUserById(userId) {
   }
 
   const { rows } = await pool.query(
-    'SELECT id, username, full_name, email, role, is_active FROM users WHERE id = $1 LIMIT 1',
+    'SELECT id, username, full_name, email, role, is_active, password_changed_at FROM users WHERE id = $1 LIMIT 1',
     [userId],
   );
   return rows[0] || null;
@@ -46,6 +46,15 @@ function createAuthenticate({
         throw new AuthError('Akun pengguna telah dinonaktifkan', {
           code: 'ACCOUNT_INACTIVE',
         });
+      }
+
+      if (user.password_changed_at && typeof payload.iat === 'number') {
+        const changedAtSec = Math.floor(new Date(user.password_changed_at).getTime() / 1000);
+        if (Number.isFinite(changedAtSec) && payload.iat < changedAtSec) {
+          throw new AuthError('Kata sandi telah diperbarui, silakan login kembali', {
+            code: 'TOKEN_REVOKED',
+          });
+        }
       }
 
       req.user = {

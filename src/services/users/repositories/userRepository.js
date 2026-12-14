@@ -169,6 +169,7 @@ async function updateUser({
     if (passwordHash !== undefined) {
       params.push(passwordHash);
       updates.push(`password_hash = $${params.length}`);
+      updates.push('password_changed_at = NOW()');
     }
 
     params.push(updatedBy);

@@ -8,7 +8,13 @@ const express = require('express');
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const { cleanupExpiredRecords } = require('../src/config/database');
+const { buildPgSslConfig } = require('../src/config/dbSsl');
 const { assertProductionConfig } = require('../src/config/productionGuard');
+const { assertDirectMigrationUrl } = require('../src/database/migrate');
+const { resolveSeedMode } = require('../src/database/seeds/seed');
+const { createAuthenticate } = require('../src/middlewares/auth');
+const { signAccessToken, verifyAccessToken } = require('../src/utils/jwt');
+const { stripImageMetadata } = require('../src/utils/stripImageMetadata');
 const {
   DEFAULT_COMPLETED_TTL_HOURS,
   DEFAULT_PROCESSING_TTL_SECONDS,
@@ -121,19 +127,21 @@ describe('Production Hardening', () => {
     );
   });
 
-  it('cleanupExpiredRecords melewati dengan aman jika pool null dan menghapus baris kedaluwarsa saat pool tersedia', async () => {
+  it('cleanupExpiredRecords melewati dengan aman jika pool null dan menghapus baris kedaluwarsa serta riwayat AI >90 hari', async () => {
     const skipped = await cleanupExpiredRecords(null);
     assert.deepEqual(skipped, {
       skipped: true,
       deletedIdempotencyKeys: 0,
       deletedAuthTokens: 0,
+      deletedAiHistory: 0,
     });
 
     const queries = [];
+    const counts = [3, 5, 2];
     const mockPool = {
       async query(sql) {
         queries.push(sql);
-        return { rowCount: queries.length === 1 ? 3 : 5 };
+        return { rowCount: counts[queries.length - 1] };
       },
     };
 
@@ -142,10 +150,12 @@ describe('Production Hardening', () => {
       skipped: false,
       deletedIdempotencyKeys: 3,
       deletedAuthTokens: 5,
+      deletedAiHistory: 2,
     });
-    assert.equal(queries.length, 2);
+    assert.equal(queries.length, 3);
     assert.match(queries[0], /DELETE FROM idempotency_keys/i);
     assert.match(queries[1], /DELETE FROM authentications/i);
+    assert.match(queries[2], /DELETE FROM ai_recommendations_history/i);
   });
 
   it('menuBodySchema menerima image_url aman (null, /menu/*, http/https) dan menolak skema berbahaya', () => {
@@ -321,5 +331,187 @@ describe('Production Hardening', () => {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it('AUD-09: buildPgSslConfig menegakkan rejectUnauthorized=true secara default & productionGuard menolak false', () => {
+    assert.equal(buildPgSslConfig('postgresql://postgres@127.0.0.1:5432/db'), false);
+    assert.equal(buildPgSslConfig('postgresql://user:pass@remote.db:5432/db?sslmode=disable'), false);
+    assert.deepEqual(
+      buildPgSslConfig('postgresql://user:pass@db.example.com:5432/postgres', {
+        rejectUnauthorized: true,
+        caCert: '',
+      }),
+      { rejectUnauthorized: true },
+    );
+    assert.deepEqual(
+      buildPgSslConfig('postgresql://user:pass@db.example.com:5432/postgres', {
+        rejectUnauthorized: true,
+        caCert: '-----BEGIN CERTIFICATE-----\\nABC\\n-----END CERTIFICATE-----',
+      }),
+      {
+        rejectUnauthorized: true,
+        ca: '-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----',
+      },
+    );
+
+    assert.throws(
+      () =>
+        assertProductionConfig({
+          isProduction: true,
+          databaseUrl: 'postgresql://user:pass@host:5432/db',
+          dbSslRejectUnauthorized: false,
+          jwtAccessSecret: STRONG_ACCESS_SECRET,
+          jwtRefreshSecret: STRONG_REFRESH_SECRET,
+          corsOrigins: ['https://lapaksteak.example.com'],
+        }),
+      /DB_SSL_REJECT_UNAUTHORIZED tidak boleh false/,
+    );
+  });
+
+  it('AUD-30: assertDirectMigrationUrl menolak Transaction Pooler :6543 / pgbouncer=true dan menerima :5432', () => {
+    assert.throws(
+      () => assertDirectMigrationUrl('postgresql://u:p@aws-0.pooler.supabase.com:6543/postgres'),
+      /Transaction Pooler/,
+    );
+    assert.throws(
+      () => assertDirectMigrationUrl('postgresql://u:p@db.example.com:5432/postgres?pgbouncer=true'),
+      /Transaction Pooler/,
+    );
+    assert.equal(
+      assertDirectMigrationUrl('postgresql://u:p@db.example.com:5432/postgres'),
+      true,
+    );
+  });
+
+  it('AUD-47: resolveSeedMode mendukung demo/production dan menolak nilai tak dikenal', () => {
+    assert.equal(resolveSeedMode(undefined), 'demo');
+    assert.equal(resolveSeedMode(''), 'demo');
+    assert.equal(resolveSeedMode('PRODUCTION'), 'production');
+    assert.throws(() => resolveSeedMode('staging'), /SEED_MODE tidak valid/);
+  });
+
+  it('AUD-36: stripImageMetadata menghapus EXIF/XMP/COM pada JPEG, PNG, dan WebP tanpa merusak struktur gambar', () => {
+    // 1) JPEG: SOI + APP0 (dipertahankan) + APP1 EXIF GPS (dihapus) + COM (dihapus) + SOS scan + EOI
+    const app0Payload = Buffer.from([0x00, 0x07, 0x4a, 0x46, 0x49, 0x46, 0x00]);
+    const exifText = Buffer.from('Exif\0\0GPS_SECRET_COORD', 'ascii');
+    const app1Len = Buffer.alloc(2);
+    app1Len.writeUInt16BE(2 + exifText.length, 0);
+    const comText = Buffer.from('PRIVATE_COMMENT', 'ascii');
+    const comLen = Buffer.alloc(2);
+    comLen.writeUInt16BE(2 + comText.length, 0);
+    const fakeJpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      Buffer.from([0xff, 0xe0]),
+      app0Payload,
+      Buffer.from([0xff, 0xe1]),
+      app1Len,
+      exifText,
+      Buffer.from([0xff, 0xfe]),
+      comLen,
+      comText,
+      Buffer.from([0xff, 0xda, 0x00, 0x04, 0x11, 0x22, 0xff, 0xd9]),
+    ]);
+    const cleanJpeg = stripImageMetadata(fakeJpeg, 'image/jpeg');
+    assert.equal(cleanJpeg.includes(Buffer.from('GPS_SECRET_COORD')), false);
+    assert.equal(cleanJpeg.includes(Buffer.from('PRIVATE_COMMENT')), false);
+    assert.equal(cleanJpeg.includes(Buffer.from('JFIF')), true);
+    assert.equal(cleanJpeg[0], 0xff);
+    assert.equal(cleanJpeg[1], 0xd8);
+
+    // 2) PNG: signature + IHDR + tEXt (dihapus) + eXIf (dihapus) + IEND
+    const makePngChunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+    };
+    const fakePng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      makePngChunk('IHDR', Buffer.alloc(13)),
+      makePngChunk('tEXt', Buffer.from('Comment\0SECRET_META')),
+      makePngChunk('eXIf', Buffer.from('EXIF_GPS_BYTES')),
+      makePngChunk('IEND', Buffer.alloc(0)),
+    ]);
+    const cleanPng = stripImageMetadata(fakePng, 'image/png');
+    assert.equal(cleanPng.includes(Buffer.from('SECRET_META')), false);
+    assert.equal(cleanPng.includes(Buffer.from('EXIF_GPS_BYTES')), false);
+    assert.equal(cleanPng.includes(Buffer.from('IHDR')), true);
+    assert.equal(cleanPng.includes(Buffer.from('IEND')), true);
+
+    // 3) WebP: RIFF WEBP + VP8X (flag EXIF+XMP 0x0c) + VP8  + EXIF (dihapus) + XMP  (dihapus)
+    const makeRiffChunk = (fourCC, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32LE(data.length, 0);
+      const pad = data.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+      return Buffer.concat([Buffer.from(fourCC, 'ascii'), len, data, pad]);
+    };
+    const vp8xData = Buffer.alloc(10);
+    vp8xData[0] = 0x10 | 0x08 | 0x04; // Alpha + EXIF + XMP
+    const webpBody = Buffer.concat([
+      makeRiffChunk('VP8X', vp8xData),
+      makeRiffChunk('VP8 ', Buffer.from([0x01, 0x02, 0x03, 0x04])),
+      makeRiffChunk('EXIF', Buffer.from('WEBP_EXIF_GPS')),
+      makeRiffChunk('XMP ', Buffer.from('<xmp>SECRET</xmp>')),
+    ]);
+    const webpHeader = Buffer.alloc(12);
+    webpHeader.write('RIFF', 0, 'ascii');
+    webpHeader.writeUInt32LE(4 + webpBody.length, 4);
+    webpHeader.write('WEBP', 8, 'ascii');
+    const fakeWebp = Buffer.concat([webpHeader, webpBody]);
+    const cleanWebp = stripImageMetadata(fakeWebp, 'image/webp');
+    assert.equal(cleanWebp.includes(Buffer.from('WEBP_EXIF_GPS')), false);
+    assert.equal(cleanWebp.includes(Buffer.from('SECRET')), false);
+    assert.equal(cleanWebp.readUInt32LE(4), cleanWebp.length - 8);
+    // Bit Alpha (0x10) dipertahankan, bit EXIF/XMP (0x0c) dibersihkan
+    assert.equal(cleanWebp[20] & 0x0c, 0);
+    assert.equal(cleanWebp[20] & 0x10, 0x10);
+  });
+
+  it('AUD-42: signAccessToken menyertakan klaim jti UUID dan createAuthenticate mencabut token lama saat password_changed_at lebih baru', async () => {
+    const user = {
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'yulia',
+      full_name: 'Yulia Agustin',
+      email: 'yulia@lapaksteak.example.com',
+      role: 'owner',
+      is_active: true,
+    };
+
+    const { token } = signAccessToken(user, { secret: STRONG_ACCESS_SECRET });
+    const decoded = verifyAccessToken(token, { secret: STRONG_ACCESS_SECRET });
+    assert.match(
+      decoded.jti,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+
+    const buildAppWithChangedAt = (passwordChangedAt) => {
+      const testApp = express();
+      testApp.get(
+        '/me',
+        createAuthenticate({
+          verifyToken: (raw) => verifyAccessToken(raw, { secret: STRONG_ACCESS_SECRET }),
+          findUserById: async () => ({ ...user, password_changed_at: passwordChangedAt }),
+        }),
+        (req, res) => res.status(200).json({ status: 'success', data: req.user }),
+      );
+      testApp.use((err, _req, res, _next) => {
+        res.status(err.statusCode || 500).json({ status: 'fail', code: err.code || 'ERROR' });
+      });
+      return testApp;
+    };
+
+    // password_changed_at lebih baru dari iat -> wajib 401 TOKEN_REVOKED
+    const revokedApp = buildAppWithChangedAt(new Date((decoded.iat + 5) * 1000).toISOString());
+    const revokedRes = await request(revokedApp)
+      .get('/me')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(revokedRes.status, 401);
+    assert.equal(revokedRes.body.code, 'TOKEN_REVOKED');
+
+    // password_changed_at sama/lebih lama dari iat -> tetap 200 OK
+    const validApp = buildAppWithChangedAt(new Date(decoded.iat * 1000).toISOString());
+    const validRes = await request(validApp)
+      .get('/me')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(validRes.status, 200);
   });
 });

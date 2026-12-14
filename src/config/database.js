@@ -1,16 +1,9 @@
 const { Pool } = require('pg');
 const env = require('./env');
 const logger = require('./logger');
+const { buildPgSslConfig } = require('./dbSsl');
 
 let pool = null;
-
-function shouldUseSsl(connectionString) {
-  if (!connectionString) return false;
-  if (connectionString.includes('sslmode=disable')) return false;
-  const isLocal =
-    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-  return !isLocal;
-}
 
 function getPool() {
   if (!env.databaseUrl) {
@@ -24,7 +17,7 @@ function getPool() {
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
       query_timeout: 20000,
-      ssl: shouldUseSsl(env.databaseUrl) ? { rejectUnauthorized: false } : false,
+      ssl: buildPgSslConfig(env.databaseUrl),
     });
 
     pool.on('error', (err) => {
@@ -56,6 +49,7 @@ async function cleanupExpiredRecords(targetPool = getPool()) {
       skipped: true,
       deletedIdempotencyKeys: 0,
       deletedAuthTokens: 0,
+      deletedAiHistory: 0,
     };
   }
 
@@ -65,11 +59,15 @@ async function cleanupExpiredRecords(targetPool = getPool()) {
   const authRes = await targetPool.query(
     "DELETE FROM authentications WHERE expires_at <= NOW() OR revoked_at <= NOW() - INTERVAL '7 days'",
   );
+  const aiHistoryRes = await targetPool.query(
+    "DELETE FROM ai_recommendations_history WHERE status IN ('succeeded', 'failed') AND created_at < NOW() - INTERVAL '90 days'",
+  );
 
   return {
     skipped: false,
     deletedIdempotencyKeys: idempotencyRes.rowCount || 0,
     deletedAuthTokens: authRes.rowCount || 0,
+    deletedAiHistory: aiHistoryRes.rowCount || 0,
   };
 }
 
