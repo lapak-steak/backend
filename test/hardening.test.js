@@ -1,11 +1,19 @@
 process.env.LOG_LEVEL = 'silent';
 
+const crypto = require('node:crypto');
+const http = require('node:http');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const express = require('express');
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const { cleanupExpiredRecords } = require('../src/config/database');
 const { assertProductionConfig } = require('../src/config/productionGuard');
+const {
+  DEFAULT_COMPLETED_TTL_HOURS,
+  DEFAULT_PROCESSING_TTL_SECONDS,
+  createIdempotencyMiddleware,
+} = require('../src/middlewares/idempotency');
 const { createApiRateLimiter } = require('../src/middlewares/rateLimiter');
 const { menuBodySchema } = require('../src/services/menus/validator/schema');
 
@@ -197,5 +205,121 @@ describe('Production Hardening', () => {
     const health = await request(app).get('/health');
     assert.equal(health.status, 200);
     assert.equal(health.body.data.status, 'ok');
+  });
+
+  it('AUD-02: idempotency menahan lock saat klien putus di tengah transaksi, menolak retry in-flight (409), dan me-replay 201 setelah selesai', async () => {
+    assert.equal(DEFAULT_PROCESSING_TTL_SECONDS, 90);
+    assert.equal(DEFAULT_COMPLETED_TTL_HOURS, 24);
+
+    const records = new Map();
+    const store = {
+      async claim({ userId, key, endpoint, requestHash }) {
+        const ck = `${userId}:${key}`;
+        const existing = records.get(ck);
+        if (existing) {
+          return { claimed: false, existing: { ...existing } };
+        }
+        records.set(ck, {
+          endpoint,
+          request_hash: requestHash,
+          status: 'processing',
+          response_status: null,
+          response_body: null,
+        });
+        return { claimed: true, existing: null };
+      },
+      async complete({ userId, key, responseStatus, responseBody }) {
+        const existing = records.get(`${userId}:${key}`);
+        if (existing && existing.status === 'processing') {
+          existing.status = 'completed';
+          existing.response_status = responseStatus;
+          existing.response_body = responseBody;
+        }
+      },
+      async release({ userId, key }) {
+        const ck = `${userId}:${key}`;
+        const existing = records.get(ck);
+        if (existing && existing.status === 'processing') {
+          records.delete(ck);
+        }
+      },
+    };
+
+    let dbExecutions = 0;
+    let releaseHandler;
+    let signalHandlerStarted;
+    const handlerStarted = new Promise((resolve) => {
+      signalHandlerStarted = resolve;
+    });
+    const handlerGate = new Promise((resolve) => {
+      releaseHandler = resolve;
+    });
+
+    const testApp = express();
+    testApp.use(express.json());
+    testApp.use((req, _res, next) => {
+      req.user = { id: '11111111-1111-4111-8111-111111111111', role: 'owner' };
+      next();
+    });
+    testApp.post('/mutate', createIdempotencyMiddleware({ store }), async (_req, res) => {
+      dbExecutions += 1;
+      signalHandlerStarted();
+      await handlerGate;
+      return res.status(201).json({ status: 'success', data: { tx_id: `tx-${dbExecutions}` } });
+    });
+    testApp.use((err, _req, res, _next) => {
+      res.status(err.statusCode || 500).json({ status: 'fail', code: err.code || 'ERROR' });
+    });
+
+    const server = http.createServer(testApp);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const idemKey = crypto.randomUUID();
+    const payload = JSON.stringify({ amount: 50000 });
+
+    try {
+      const abortedReq = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/mutate',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'Idempotency-Key': idemKey,
+          Connection: 'close',
+        },
+      });
+      abortedReq.on('error', () => {});
+      abortedReq.write(payload);
+      abortedReq.end();
+
+      await handlerStarted;
+      abortedReq.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const inFlightRetry = await request(testApp)
+        .post('/mutate')
+        .set('Idempotency-Key', idemKey)
+        .send({ amount: 50000 });
+      assert.equal(inFlightRetry.status, 409);
+      assert.equal(inFlightRetry.body.code, 'IDEMPOTENCY_IN_PROGRESS');
+      assert.equal(dbExecutions, 1);
+
+      releaseHandler();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const replayed = await request(testApp)
+        .post('/mutate')
+        .set('Idempotency-Key', idemKey)
+        .send({ amount: 50000 });
+      assert.equal(replayed.status, 201);
+      assert.equal(replayed.headers['idempotency-replayed'], 'true');
+      assert.equal(replayed.body.data.tx_id, 'tx-1');
+      assert.equal(dbExecutions, 1);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

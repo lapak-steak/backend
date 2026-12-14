@@ -1,4 +1,4 @@
-﻿const crypto = require('node:crypto');
+const crypto = require('node:crypto');
 const multer = require('multer');
 const { ClientError, InvariantError } = require('../exceptions');
 
@@ -109,7 +109,8 @@ function uploadReceiptMiddleware(req, res, next) {
 
     const ext = ALLOWED_IMAGE_MIMES[detectedMime];
     const receiptHash = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
-    const storagePath = `receipts/${crypto.randomUUID()}.${ext}`;
+    // Foto struk diproses in-memory; penanda non-null memenuhi constraint NOT NULL receipt_uploads.storage_path.
+    const storagePath = `memory://ocr/${crypto.randomUUID()}.${ext}`;
 
     req.receiptUpload = {
       buffer: req.file.buffer,

@@ -660,7 +660,7 @@ async function completeOcrJob({
   try {
     await client.query('BEGIN');
 
-    await client.query(
+    const historyRes = await client.query(
       `UPDATE ai_recommendations_history
        SET status = $2,
            response_data = $3::jsonb,
@@ -672,7 +672,8 @@ async function completeOcrJob({
            model_version = $9,
            latency_ms = $10,
            completed_at = NOW()
-       WHERE id = $1`,
+       WHERE id = $1
+         AND status IN ('queued', 'processing')`,
       [
         jobId,
         status,
@@ -687,19 +688,45 @@ async function completeOcrJob({
       ],
     );
 
-    await client.query(
+    const receiptRes = await client.query(
       `UPDATE receipt_uploads
        SET status = $2
-       WHERE id = $1`,
+       WHERE id = $1
+         AND status IN ('queued', 'processing')`,
       [receiptId, status],
     );
 
     await client.query('COMMIT');
+    return {
+      updated: (historyRes.rowCount || 0) > 0 || (receiptRes.rowCount || 0) > 0,
+    };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
   } finally {
     client.release();
+  }
+}
+
+function assertReceiptConfirmable(receipt) {
+  if (!receipt) {
+    throw new NotFoundError('Data struk tidak ditemukan', {
+      code: 'RECEIPT_NOT_FOUND',
+    });
+  }
+
+  if (receipt.status === 'failed') {
+    throw new UnprocessableEntityError(
+      'Struk gagal dibaca dan tidak dapat dikonfirmasi; silakan unggah ulang foto yang jelas',
+      { code: 'RECEIPT_NOT_CONFIRMABLE' },
+    );
+  }
+
+  if (receipt.status !== 'succeeded') {
+    throw new UnprocessableEntityError(
+      'Struk masih sedang diproses OCR dan belum siap dikonfirmasi; tunggu hingga pembacaan selesai',
+      { code: 'RECEIPT_NOT_CONFIRMABLE' },
+    );
   }
 }
 
@@ -725,18 +752,7 @@ async function confirmOcrReceipt({
     );
 
     const receipt = receiptRows[0];
-    if (!receipt) {
-      throw new NotFoundError('Data struk tidak ditemukan', {
-        code: 'RECEIPT_NOT_FOUND',
-      });
-    }
-
-    if (receipt.status === 'failed') {
-      throw new UnprocessableEntityError(
-        'Struk gagal dibaca dan tidak dapat dikonfirmasi; silakan unggah ulang foto yang jelas',
-        { code: 'RECEIPT_NOT_CONFIRMABLE' },
-      );
-    }
+    assertReceiptConfirmable(receipt);
 
     const { rows: existingConfirmRows } = await client.query(
       `SELECT 1
@@ -1087,6 +1103,7 @@ module.exports = {
   findJobById,
   createOcrJob,
   completeOcrJob,
+  assertReceiptConfirmable,
   confirmOcrReceipt,
   OCR_FINANCE_CATEGORY,
   MAX_OCR_FINANCE_AMOUNT_CENTS,

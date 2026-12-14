@@ -1,6 +1,8 @@
-﻿const crypto = require('node:crypto');
+const crypto = require('node:crypto');
 const env = require('../../../config/env');
 const logger = require('../../../config/logger');
+
+const AI_CAPABILITIES = Object.freeze(['predict', 'xaiRecap', 'xaiFinance', 'ocr']);
 
 function createCircuitBreaker({
   failureThreshold = env.aiCircuitFailureThreshold,
@@ -74,17 +76,22 @@ function createFastApiClient({
   fetchImpl = globalThis.fetch,
   nowFn = () => Date.now(),
 } = {}) {
-  const breaker = createCircuitBreaker({
-    failureThreshold,
-    openDurationMs,
-    nowFn,
-  });
+  const breakers = Object.fromEntries(
+    AI_CAPABILITIES.map((capability) => [
+      capability,
+      createCircuitBreaker({
+        failureThreshold,
+        openDurationMs,
+        nowFn,
+      }),
+    ]),
+  );
 
   function normalizedBaseUrl() {
     return String(baseUrl || '').trim().replace(/\/+$/, '');
   }
 
-  async function postJson(endpointPath, payload, { requestId, customTimeoutMs } = {}) {
+  async function postJson(capability, endpointPath, payload, { requestId, customTimeoutMs } = {}) {
     const cleanBase = normalizedBaseUrl();
     if (!cleanBase) {
       return {
@@ -94,6 +101,7 @@ function createFastApiClient({
       };
     }
 
+    const breaker = breakers[capability];
     if (!breaker.canExecute()) {
       return {
         ok: false,
@@ -150,9 +158,30 @@ function createFastApiClient({
         };
       }
 
+      if (response.status === 404 || response.status === 405) {
+        logger.warn(
+          {
+            capability,
+            endpointPath,
+            statusCode: response.status,
+            circuitState: breaker.getState(),
+            requestId: correlationId,
+          },
+          'FastAPI endpoint not implemented or not found; falling back without tripping circuit breaker',
+        );
+        return {
+          ok: false,
+          statusCode: response.status,
+          reason: parsedBody?.code || 'AI_ENDPOINT_NOT_FOUND',
+          message: parsedBody?.message || 'Endpoint layanan AI belum tersedia',
+          latencyMs,
+        };
+      }
+
       breaker.recordFailure();
       logger.warn(
         {
+          capability,
           endpointPath,
           statusCode: response.status,
           circuitState: breaker.getState(),
@@ -179,6 +208,7 @@ function createFastApiClient({
 
       logger.warn(
         {
+          capability,
           endpointPath,
           reason: isTimeout ? 'AI_TIMEOUT' : 'AI_CONNECTION_ERROR',
           circuitState: breaker.getState(),
@@ -196,19 +226,19 @@ function createFastApiClient({
   }
 
   async function predict({ payload, requestId } = {}) {
-    return postJson('/internal/v1/predict', payload, { requestId });
+    return postJson('predict', '/internal/v1/predict', payload, { requestId });
   }
 
   async function xaiRecap({ payload, requestId } = {}) {
-    return postJson('/internal/v1/xai-recap', payload, { requestId });
+    return postJson('xaiRecap', '/internal/v1/xai-recap', payload, { requestId });
   }
 
   async function xaiFinance({ payload, requestId } = {}) {
-    return postJson('/internal/v1/xai/finance', payload, { requestId });
+    return postJson('xaiFinance', '/internal/v1/xai/finance', payload, { requestId });
   }
 
   async function extractOcr({ payload, requestId } = {}) {
-    return postJson('/internal/v1/ocr', payload, {
+    return postJson('ocr', '/internal/v1/ocr', payload, {
       requestId,
       customTimeoutMs: ocrTimeoutMs,
     });
@@ -234,20 +264,48 @@ function createFastApiClient({
     }
   }
 
+  function getCircuitState(capability) {
+    if (capability && Object.prototype.hasOwnProperty.call(breakers, capability)) {
+      return breakers[capability].getState();
+    }
+    const states = AI_CAPABILITIES.map((cap) => breakers[cap].getState());
+    if (states.includes('OPEN')) return 'OPEN';
+    if (states.includes('HALF_OPEN')) return 'HALF_OPEN';
+    return 'CLOSED';
+  }
+
+  function getCircuitStates() {
+    return Object.fromEntries(
+      AI_CAPABILITIES.map((cap) => [cap, breakers[cap].getState()]),
+    );
+  }
+
+  function resetCircuit(capability) {
+    if (capability && Object.prototype.hasOwnProperty.call(breakers, capability)) {
+      breakers[capability].reset();
+      return;
+    }
+    for (const cap of AI_CAPABILITIES) {
+      breakers[cap].reset();
+    }
+  }
+
   return {
     predict,
     xaiRecap,
     xaiFinance,
     extractOcr,
     checkHealth,
-    getCircuitState: breaker.getState,
-    resetCircuit: breaker.reset,
+    getCircuitState,
+    getCircuitStates,
+    resetCircuit,
   };
 }
 
 const defaultFastApiClient = createFastApiClient();
 
 module.exports = {
+  AI_CAPABILITIES,
   createCircuitBreaker,
   createFastApiClient,
   defaultFastApiClient,

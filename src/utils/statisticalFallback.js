@@ -3,6 +3,19 @@ const { formatDecimal } = require('./units');
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const Z_SCORE_90_PERCENT = 1.28;
 const BULK_UNITS = new Set(['kg', 'kilogram', 'liter', 'l']);
+const ID_QTY_FORMATTER = new Intl.NumberFormat('id-ID', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 3,
+});
+
+function formatQtyId(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return '0';
+  }
+  const normalized = Math.abs(num) < 0.0005 ? 0 : Math.round(num * 1000) / 1000;
+  return ID_QTY_FORMATTER.format(normalized);
+}
 
 function parseUtcDateMs(dateString) {
   const [year, month, day] = String(dateString).split('-').map(Number);
@@ -125,12 +138,12 @@ function predictSingleIngredient(ingredient, { targetDate, cycleDays = 1 }) {
 
   const reasoningParts = [
     `Dihitung memakai fallback statistik (${methodNote})`,
-    `perkiraan pemakaian ${formatDecimal(predictedUsage, 3)} ${ingredient.base_unit}`,
+    `perkiraan pemakaian ${formatQtyId(predictedUsage)} ${ingredient.base_unit}`,
   ];
 
   if (usableStock < minThreshold) {
     reasoningParts.push(
-      `stok layak pakai (${formatDecimal(usableStock, 3)} ${ingredient.base_unit}) di bawah batas aman (${formatDecimal(minThreshold, 3)} ${ingredient.base_unit})`,
+      `stok layak pakai (${formatQtyId(usableStock)} ${ingredient.base_unit}) di bawah batas aman (${formatQtyId(minThreshold)} ${ingredient.base_unit})`,
     );
   } else if (roundedBuyQty === 0) {
     reasoningParts.push('stok layak pakai masih mencukupi');
@@ -224,8 +237,8 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
         ? `Sisihkan batch kedaluwarsa ${batch.ingredient_name}`
         : `Prioritaskan pemakaian ${batch.ingredient_name} (FIFO)`,
       detail: isExpired
-        ? `Sisa ${formatDecimal(batch.remaining_qty, 3)} ${batch.base_unit} sudah kedaluwarsa dan wajib dicatat sebagai bahan rusak (wasted).`
-        : `Sisa ${formatDecimal(batch.remaining_qty, 3)} ${batch.base_unit} mendekati batas simpan (${batch.remaining_days} hari lagi).`,
+        ? `Sisa ${formatQtyId(batch.remaining_qty)} ${batch.base_unit} sudah kedaluwarsa dan wajib dicatat sebagai bahan rusak (wasted).`
+        : `Sisa ${formatQtyId(batch.remaining_qty)} ${batch.base_unit} mendekati batas simpan (${batch.remaining_days} hari lagi).`,
       ingredient_id: batch.ingredient_id,
     });
   }
@@ -236,7 +249,7 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
     priorityActions.push({
       priority: 'high',
       title: `Restok ${item.name} di bawah batas aman`,
-      detail: `Stok aktif ${formatDecimal(item.current_stock, 3)} ${item.base_unit} di bawah batas minimum ${formatDecimal(item.min_stock_threshold, 3)} ${item.base_unit}.`,
+      detail: `Stok aktif ${formatQtyId(item.current_stock)} ${item.base_unit} di bawah batas minimum ${formatQtyId(item.min_stock_threshold)} ${item.base_unit}.`,
       ingredient_id: item.ingredient_id,
     });
   }
@@ -247,7 +260,7 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
     priorityActions.push({
       priority: 'medium',
       title: `Evaluasi susut/rusak ${waste.ingredient_name}`,
-      detail: `Tercatat ${formatDecimal(waste.wasted_qty, 3)} ${waste.base_unit} rusak dalam 7 hari terakhir.`,
+      detail: `Tercatat ${formatQtyId(waste.wasted_qty)} ${waste.base_unit} rusak dalam 7 hari terakhir.`,
       ingredient_id: waste.ingredient_id,
     });
   }
@@ -263,12 +276,13 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
     const wasteItem = recentWaste.find((item) => item.ingredient_id === pred.ingredient_id);
     const trendPct = Number(pred.trend_pct) || 0;
     const buyQtyStr = formatDecimal(pred.recommended_buy_qty, 3);
-    const usageStr = formatDecimal(pred.predicted_usage, 3);
+    const buyQtyId = formatQtyId(pred.recommended_buy_qty);
+    const usageId = formatQtyId(pred.predicted_usage);
 
     const factors = [
       {
         factor_name: 'Perkiraan pemakaian harian',
-        impact: `${usageStr} ${pred.base_unit}`,
+        impact: `${usageId} ${pred.base_unit}`,
         direction: Number(pred.predicted_usage) > 0 ? 'increase' : 'neutral',
         detail: `Estimasi kebutuhan untuk ${targetDate} (tren 7 hari ${trendPct >= 0 ? `+${trendPct}%` : `${trendPct}%`}).`,
       },
@@ -277,16 +291,16 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
     if (lowItem) {
       factors.push({
         factor_name: 'Stok di bawah batas aman',
-        impact: `${formatDecimal(lowItem.current_stock, 3)} / ${formatDecimal(lowItem.min_stock_threshold, 3)} ${lowItem.base_unit}`,
+        impact: `${formatQtyId(lowItem.current_stock)} / ${formatQtyId(lowItem.min_stock_threshold)} ${lowItem.base_unit}`,
         direction: 'increase',
-        detail: `Stok layak berada di bawah ambang minimum ${formatDecimal(lowItem.min_stock_threshold, 3)} ${lowItem.base_unit}.`,
+        detail: `Stok layak berada di bawah ambang minimum ${formatQtyId(lowItem.min_stock_threshold)} ${lowItem.base_unit}.`,
       });
     }
 
     if (wasteItem) {
       factors.push({
         factor_name: 'Riwayat bahan rusak 7 hari',
-        impact: `-${formatDecimal(wasteItem.wasted_qty, 3)} ${wasteItem.base_unit}`,
+        impact: `-${formatQtyId(wasteItem.wasted_qty)} ${wasteItem.base_unit}`,
         direction: 'decrease',
         detail: 'Pertimbangkan ukuran belanja sesuai daya simpan agar tidak terbuang.',
       });
@@ -294,8 +308,8 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
 
     const narrative =
       Number(pred.recommended_buy_qty) > 0
-        ? `Disarankan membeli ${buyQtyStr} ${pred.base_unit} ${pred.ingredient_name} untuk ${targetDate} (estimasi pemakaian ${usageStr} ${pred.base_unit}).`
-        : `Stok ${pred.ingredient_name} saat ini masih aman untuk kebutuhan ${targetDate} (${usageStr} ${pred.base_unit}); belum perlu belanja tambahan.`;
+        ? `Disarankan membeli ${buyQtyId} ${pred.base_unit} ${pred.ingredient_name} untuk ${targetDate} (estimasi pemakaian ${usageId} ${pred.base_unit}).`
+        : `Stok ${pred.ingredient_name} saat ini masih aman untuk kebutuhan ${targetDate} (${usageId} ${pred.base_unit}); belum perlu belanja tambahan.`;
 
     return {
       ingredient_id: pred.ingredient_id,
@@ -322,11 +336,11 @@ function buildStatisticalXaiRecap({ targetDate, ingredientId = null, context = {
       pred.estimated_subtotal !== undefined;
     const unitCost = isPriced ? Number(pred.unit_cost) : null;
     const subtotal = isPriced ? Number(pred.estimated_subtotal) : null;
-    const qtyLabel = formatDecimal(buyQty, 3).replace(/\.?0+$/, '');
+    const qtyLabel = formatQtyId(buyQty);
     const pricePart = isPriced
       ? `beli ${qtyLabel} ${pred.base_unit} x ${formatRupiahId(unitCost)}/${pred.base_unit} = ${formatRupiahId(subtotal)}`
       : `beli ${qtyLabel} ${pred.base_unit} (Harga belum tersedia)`;
-    const usageLabel = formatDecimal(pred.predicted_usage, 3).replace(/\.?0+$/, '');
+    const usageLabel = formatQtyId(pred.predicted_usage);
 
     return {
       ingredient_id: pred.ingredient_id,
@@ -668,6 +682,7 @@ function evaluateFinanceXaiGuardrail({ aiResponse }) {
 }
 
 module.exports = {
+  formatQtyId,
   roundRecommendedBuyQty,
   buildStatisticalPredictions,
   buildStatisticalXaiRecap,

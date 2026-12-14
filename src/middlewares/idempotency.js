@@ -4,6 +4,8 @@ const logger = require('../config/logger');
 const { AuthError, ConflictError, InvariantError } = require('../exceptions');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DEFAULT_PROCESSING_TTL_SECONDS = 90;
+const DEFAULT_COMPLETED_TTL_HOURS = 24;
 
 function canonicalizeValue(value) {
   if (Array.isArray(value)) {
@@ -31,7 +33,19 @@ function normalizeEndpoint(req) {
   return `${req.method.toUpperCase()} ${fullPath}`;
 }
 
-function createPostgresIdempotencyStore() {
+function createPostgresIdempotencyStore({
+  processingTtlSeconds = DEFAULT_PROCESSING_TTL_SECONDS,
+  completedTtlHours = DEFAULT_COMPLETED_TTL_HOURS,
+} = {}) {
+  const effectiveProcessingTtl = Math.max(
+    1,
+    Math.round(Number(processingTtlSeconds) || DEFAULT_PROCESSING_TTL_SECONDS),
+  );
+  const effectiveCompletedTtlHours = Math.max(
+    1,
+    Math.round(Number(completedTtlHours) || DEFAULT_COMPLETED_TTL_HOURS),
+  );
+
   function requirePool() {
     const pool = getPool();
     if (!pool) {
@@ -45,16 +59,21 @@ function createPostgresIdempotencyStore() {
       const pool = requirePool();
 
       await pool.query(
-        'DELETE FROM idempotency_keys WHERE user_id = $1 AND key = $2 AND expires_at <= NOW()',
-        [userId, key],
+        `DELETE FROM idempotency_keys
+         WHERE user_id = $1 AND key = $2
+           AND (
+             expires_at <= NOW()
+             OR (status = 'processing' AND created_at <= NOW() - ($3 * INTERVAL '1 second'))
+           )`,
+        [userId, key, effectiveProcessingTtl],
       );
 
       const inserted = await pool.query(
         `INSERT INTO idempotency_keys (user_id, key, endpoint, request_hash, status, expires_at)
-         VALUES ($1, $2, $3, $4, 'processing', NOW() + INTERVAL '24 hours')
+         VALUES ($1, $2, $3, $4, 'processing', NOW() + ($5 * INTERVAL '1 second'))
          ON CONFLICT (user_id, key) DO NOTHING
          RETURNING status`,
-        [userId, key, endpoint, requestHash],
+        [userId, key, endpoint, requestHash, effectiveProcessingTtl],
       );
 
       if (inserted.rows.length > 0) {
@@ -78,9 +97,11 @@ function createPostgresIdempotencyStore() {
         `UPDATE idempotency_keys
          SET status = 'completed',
              response_status = $3,
-             response_body = $4::jsonb
-         WHERE user_id = $1 AND key = $2`,
-        [userId, key, responseStatus, JSON.stringify(responseBody)],
+             response_body = $4::jsonb,
+             expires_at = NOW() + ($5 * INTERVAL '1 hour')
+         WHERE user_id = $1 AND key = $2
+           AND status = 'processing'`,
+        [userId, key, responseStatus, JSON.stringify(responseBody), effectiveCompletedTtlHours],
       );
     },
 
@@ -168,7 +189,10 @@ function createIdempotencyMiddleware({
 
       res.json = (body) => {
         if (finalized) {
-          return originalJson(body);
+          if (!res.writableEnded && !res.destroyed) {
+            return originalJson(body);
+          }
+          return res;
         }
         finalized = true;
 
@@ -188,18 +212,31 @@ function createIdempotencyMiddleware({
             logger.warn({ err, endpoint }, 'Failed to finalize idempotency record');
           })
           .finally(() => {
-            originalJson(body);
+            if (!res.writableEnded && !res.destroyed && !res.socket?.destroyed) {
+              try {
+                originalJson(body);
+              } catch (sendErr) {
+                logger.debug(
+                  { err: sendErr, endpoint },
+                  'Client disconnected before idempotent response was written',
+                );
+              }
+            }
           });
 
         return res;
       };
 
-      res.on('close', () => {
-        if (!finalized && !res.writableEnded) {
+      // Jangan melepas lock pada res.on('close') karena transaksi DB mungkin masih berjalan.
+      // Hanya tangani fallback finish untuk respons gagal non-JSON yang selesai tanpa res.json().
+      res.on('finish', () => {
+        if (!finalized) {
           finalized = true;
-          Promise.resolve(store.release({ userId, key })).catch((err) => {
-            logger.warn({ err, endpoint }, 'Failed to release aborted idempotency record');
-          });
+          if ((res.statusCode || 500) >= 400) {
+            Promise.resolve(store.release({ userId, key })).catch((err) => {
+              logger.warn({ err, endpoint }, 'Failed to release non-JSON failed idempotency record');
+            });
+          }
         }
       });
 
@@ -213,6 +250,8 @@ function createIdempotencyMiddleware({
 const requireIdempotencyKey = createIdempotencyMiddleware();
 
 module.exports = {
+  DEFAULT_PROCESSING_TTL_SECONDS,
+  DEFAULT_COMPLETED_TTL_HOURS,
   hashRequestBody,
   createPostgresIdempotencyStore,
   createIdempotencyMiddleware,

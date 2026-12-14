@@ -12,6 +12,7 @@ const { createAiRateLimiter } = require('../src/middlewares/rateLimiter');
 const { signAccessToken } = require('../src/utils/jwt');
 const { createFastApiClient } = require('../src/services/ai/client/fastApiClient');
 const {
+  formatQtyId,
   buildStatisticalPredictions,
   buildStatisticalXaiRecap,
   evaluateXaiGuardrail,
@@ -396,6 +397,108 @@ describe('AI Statistical Fallback & Circuit Breaker Units (Phase H)', () => {
     assert.equal(recovered.ok, true);
     assert.equal(client.getCircuitState(), 'CLOSED');
     assert.equal(fetchCalls, 4);
+  });
+
+  it('AUD-03: fastApiClient isolates circuit breakers per capability and ignores 404/405 without tripping circuit', async () => {
+    let mode = 'not_found';
+    const client = createFastApiClient({
+      baseUrl: 'http://127.0.0.1:8000',
+      apiKey: 'internal-secret-key-minimum-32-chars-ok',
+      failureThreshold: 3,
+      openDurationMs: 60_000,
+      fetchImpl: async (url) => {
+        if (url.endsWith('/internal/v1/predict')) {
+          if (mode === 'not_found') {
+            return {
+              ok: false,
+              status: 404,
+              text: async () => JSON.stringify({ detail: 'Not Found' }),
+            };
+          }
+          return {
+            ok: false,
+            status: 503,
+            text: async () => JSON.stringify({ code: 'UPSTREAM_DOWN' }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ executive_summary: 'XAI sehat', headline: 'Kas sehat' }),
+        };
+      },
+    });
+
+    for (let i = 0; i < 4; i += 1) {
+      const res = await client.predict({ payload: {} });
+      assert.equal(res.ok, false);
+      assert.equal(res.reason, 'AI_ENDPOINT_NOT_FOUND');
+    }
+    assert.equal(client.getCircuitState('predict'), 'CLOSED');
+    assert.equal(client.getCircuitState('xaiRecap'), 'CLOSED');
+
+    mode = 'down';
+    for (let i = 0; i < 3; i += 1) {
+      await client.predict({ payload: {} });
+    }
+    assert.equal(client.getCircuitState('predict'), 'OPEN');
+    assert.deepEqual(client.getCircuitStates(), {
+      predict: 'OPEN',
+      xaiRecap: 'CLOSED',
+      xaiFinance: 'CLOSED',
+      ocr: 'CLOSED',
+    });
+
+    const xaiRes = await client.xaiRecap({ payload: {} });
+    const financeRes = await client.xaiFinance({ payload: {} });
+    assert.equal(xaiRes.ok, true);
+    assert.equal(financeRes.ok, true);
+  });
+
+  it('AUD-65: formatQtyId and fallback prose render Indonesian quantities (1 kg, 0,23 kg) without breaking JSON numeric strings', () => {
+    assert.equal(formatQtyId(1), '1');
+    assert.equal(formatQtyId('1.000'), '1');
+    assert.equal(formatQtyId(0.23), '0,23');
+    assert.equal(formatQtyId(2.5), '2,5');
+    assert.equal(formatQtyId(1250.5), '1.250,5');
+
+    const recap = buildStatisticalXaiRecap({
+      targetDate: '2026-12-15',
+      context: {
+        low_stock_ingredients: [
+          {
+            ingredient_id: BUNCIS_ID,
+            name: 'Buncis',
+            current_stock: 0.23,
+            min_stock_threshold: 1,
+            base_unit: 'kg',
+          },
+        ],
+        expiring_batches: [],
+        recent_waste_7d: [],
+        predictions: [
+          {
+            ingredient_id: BUNCIS_ID,
+            ingredient_name: 'Buncis',
+            base_unit: 'kg',
+            recommended_buy_qty: '1.000',
+            predicted_usage: '0.230',
+            unit_cost: 15000,
+            estimated_subtotal: 15000,
+            price_available: true,
+            trend_pct: 5,
+          },
+        ],
+      },
+    });
+
+    assert.equal(recap.explanations[0].recommended_buy_qty, '1.000');
+    assert.match(recap.explanations[0].narrative, /Disarankan membeli 1 kg Buncis/);
+    assert.match(recap.explanations[0].narrative, /0,23 kg/);
+    assert.doesNotMatch(recap.explanations[0].narrative, /1\.000 kg/);
+    assert.match(recap.shopping_bullets[0].bullet_text, /beli 1 kg/);
+    assert.match(recap.shopping_bullets[0].bullet_text, /0,23 kg/);
+    assert.match(recap.priority_actions[0].detail, /0,23 kg.*1 kg/);
   });
 });
 

@@ -10,13 +10,13 @@ const { createApp } = require('../src/app');
 const {
   ConflictError,
   NotFoundError,
-  UnprocessableEntityError,
 } = require('../src/exceptions');
 const { createAuthenticate } = require('../src/middlewares/auth');
 const { createIdempotencyMiddleware } = require('../src/middlewares/idempotency');
 const { createAiRateLimiter } = require('../src/middlewares/rateLimiter');
 const { createFastApiClient } = require('../src/services/ai/client/fastApiClient');
 const {
+  assertReceiptConfirmable,
   OCR_FINANCE_CATEGORY,
   toCents,
   computeLineExpenseCents,
@@ -199,15 +199,7 @@ function createOcrTestContext({ extractOcrImpl } = {}) {
 
     async confirmOcrReceipt({ receiptId, items }) {
       const receipt = state.receipts.get(receiptId);
-      if (!receipt) {
-        throw new NotFoundError('Data struk tidak ditemukan', { code: 'RECEIPT_NOT_FOUND' });
-      }
-      if (receipt.status === 'failed') {
-        throw new UnprocessableEntityError(
-          'Struk gagal dibaca dan tidak dapat dikonfirmasi; silakan unggah ulang foto yang jelas',
-          { code: 'RECEIPT_NOT_CONFIRMABLE' },
-        );
-      }
+      assertReceiptConfirmable(receipt);
       if (state.confirmedReceiptIds.has(receiptId)) {
         throw new ConflictError('Hasil OCR struk ini sudah pernah dikonfirmasi sebelumnya', {
           code: 'RECEIPT_ALREADY_CONFIRMED',
@@ -641,5 +633,70 @@ describe('Phase I-B: OCR Photo Upload & Atomic Confirm Endpoints', () => {
       });
     assert.equal(res.status, 400);
     assert.equal(res.body.code, 'VALIDATION_ERROR');
+  });
+
+  it('AUD-04: rejects OCR confirm while queued/processing (422 RECEIPT_NOT_CONFIRMABLE) and records memory://ocr/ path', async () => {
+    assert.throws(
+      () => assertReceiptConfirmable(null),
+      (err) => err.statusCode === 404 && err.code === 'RECEIPT_NOT_FOUND',
+    );
+    assert.throws(
+      () => assertReceiptConfirmable({ status: 'queued' }),
+      (err) => err.statusCode === 422 && err.code === 'RECEIPT_NOT_CONFIRMABLE',
+    );
+    assert.throws(
+      () => assertReceiptConfirmable({ status: 'processing' }),
+      (err) => err.statusCode === 422 && err.code === 'RECEIPT_NOT_CONFIRMABLE',
+    );
+    assert.throws(
+      () => assertReceiptConfirmable({ status: 'failed' }),
+      (err) => err.statusCode === 422 && err.code === 'RECEIPT_NOT_CONFIRMABLE',
+    );
+    assert.doesNotThrow(() => assertReceiptConfirmable({ status: 'succeeded' }));
+
+    let releaseOcr;
+    const ocrGate = new Promise((resolve) => {
+      releaseOcr = resolve;
+    });
+
+    const { app, state, ownerToken } = createOcrTestContext({
+      extractOcrImpl: async ({ payload }) => {
+        await ocrGate;
+        return {
+          ok: true,
+          latencyMs: 50,
+          data: {
+            receipt_id: payload.receipt_id,
+            receipt_date: '2026-12-15',
+            items: [],
+            total_amount: 0,
+            needs_manual_review: true,
+          },
+        };
+      },
+    });
+
+    const uploadRes = await request(app)
+      .post('/api/v1/ai/ocr')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .attach('receipt_image', VALID_PNG_1, {
+        filename: 'sedang-proses.png',
+        contentType: 'image/png',
+      });
+    assert.equal(uploadRes.status, 202);
+    const receiptId = uploadRes.body.data.receipt_id;
+    assert.match(state.receipts.get(receiptId).storage_path, /^memory:\/\/ocr\/.+\.png$/);
+
+    const earlyConfirm = await request(app)
+      .post(`/api/v1/ai/ocr/${receiptId}/confirm`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({ items: [{ ingredient_id: KENTANG_ID, qty: 1, unit_cost: 18000 }] });
+    assert.equal(earlyConfirm.status, 422);
+    assert.equal(earlyConfirm.body.code, 'RECEIPT_NOT_CONFIRMABLE');
+
+    releaseOcr();
+    await waitForOcrJob(app, ownerToken, uploadRes.body.data.job_id);
   });
 });
