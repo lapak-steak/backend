@@ -1,4 +1,5 @@
 const express = require('express');
+const env = require('../config/env');
 const { createDocsRouter } = require('./docs');
 const { createAuthenticationRouter } = require('../services/authentications/routes');
 const { createUserRouter } = require('../services/users/routes');
@@ -11,6 +12,7 @@ const { createCashierRouter } = require('../services/cashier/routes');
 const { createFinanceRouter } = require('../services/finances/routes');
 
 function createApiV1Router({
+  enableApiDocs = env.enableApiDocs,
   authenticationRepository,
   userRepository,
   ingredientRepository,
@@ -36,7 +38,9 @@ function createApiV1Router({
 } = {}) {
   const router = express.Router();
 
-  router.use(createDocsRouter());
+  if (enableApiDocs) {
+    router.use(createDocsRouter());
+  }
   router.use(
     createAuthenticationRouter({
       repository: authenticationRepository,

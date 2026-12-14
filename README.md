@@ -2,7 +2,7 @@
 
 Backend REST API untuk proyek capstone **Asah 2026 — Tim A26-CS033**, mitra UMKM **Lapak Steak** (Kota Mataram, NTB).
 
-Status saat ini: **Seluruh 29 path OpenAPI (Fase A–I + Hardening 3 View XAI + Upload Foto Menu ke Supabase Storage) aktif di `main`** (`npm run lint` 0/0, **`79/79` tes otomatis lulus**, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
+Status saat ini: **Seluruh 29 path OpenAPI (Fase A–I + Hardening 3 View XAI + Upload Foto Menu + Integritas Master/Kasir + Kontainerisasi Docker) aktif di `main`** (`npm run lint` 0/0, seluruh tes otomatis CI lulus, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
 
 ## Arsitektur 4 Layanan
 
@@ -11,7 +11,7 @@ React/Vite (FE) ──► Express 5 API (Backend — 1 Pintu & WRITE DB)
                          ├──► Supabase PostgreSQL (13 tabel ERD v1.3 + 3 view WITA + RLS)
                          ├──► Supabase Storage (bucket publik `menu-images`, maks. 512 KB)
                          ├──► FastAPI AI (`/internal/v1/...`, X-Internal-Api-Key + circuit breaker)
-                         └──► Streamlit DS (`GET /api/v1/dashboard/ds-token`, HS256 <= 5 menit)
+                         └──► Streamlit DS (opsional lokal/offline; `STREAMLIT_DASHBOARD_URL` kosong di produksi)
 ~~~
 
 - Seluruh akses klien FE masuk lewat Express (`/api/v1/...`); FastAPI tidak pernah dipanggil langsung oleh browser.
@@ -29,9 +29,9 @@ React/Vite (FE) ──► Express 5 API (Backend — 1 Pintu & WRITE DB)
 Copy-Item .env.example .env
 # Lengkapi minimal di .env:
 # - DATABASE_URL (Supabase pooler port 6543) & DIRECT_URL (direct/session port 5432)
-# - JWT_ACCESS_SECRET & JWT_REFRESH_SECRET (min. 32 karakter)
-# - SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (sb_secret_... / legacy service_role),
-#   dan SUPABASE_MENU_IMAGES_BUCKET=menu-images (untuk upload foto menu)
+# - JWT_ACCESS_SECRET & JWT_REFRESH_SECRET (min. 32 karakter, acak kuat)
+# - SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, & SUPABASE_MENU_IMAGES_BUCKET=menu-images
+# - SEED_OWNER_PASSWORD & SEED_STAFF_PASSWORD (min. 8 karakter, hanya saat menjalankan seed)
 npm install
 npm run migrate:up
 npm run seed
@@ -40,8 +40,8 @@ npm test
 npm run dev
 ~~~
 
-- Server default berjalan di `http://localhost:3000`.
-- Dokumentasi interaktif **Scalar API Reference** tersedia di **`http://localhost:3000/api/v1/docs`** (`GET /api/v1/openapi.yaml` untuk file YAML mentah).
+- Server default berjalan di `http://localhost:3000` (bind `0.0.0.0`).
+- Dokumentasi interaktif **Scalar API Reference** tersedia di **`http://localhost:3000/api/v1/docs`** (`GET /api/v1/openapi.yaml` untuk file YAML mentah) ketika `ENABLE_API_DOCS=true` (aktif otomatis di `development`/`test`, nonaktif secara default di `production`).
 
 ## Menjalankan dengan Docker
 
@@ -60,37 +60,37 @@ docker run --rm --env-file .env -p 3000:3000 lapak-steak-backend
 | `npm start` | Menjalankan server mode standar (`node src/server.js`) |
 | `npm run migrate:up` | Menjalankan migrasi skema PostgreSQL ke versi terbaru via `DIRECT_URL` (`5432`) |
 | `npm run migrate:down` | Mengembalikan (*rollback*) 1 langkah migrasi terakhir |
-| `npm run seed` | Mengisi data awal secara idempoten (45 bahan, 16 menu, 134 resep BOM, 50 batch awal) |
+| `npm run seed` | Mengisi data awal secara idempoten (45 bahan, 16 menu, 134 resep BOM, 50 batch awal; wajib `SEED_*_PASSWORD`) |
 | `npm run user:reset-password` | *Runbook* CLI admin untuk mereset kata sandi akun (`bcrypt` + cabut seluruh sesi aktif) |
 | `npm run lint` | Audit ESLint (wajib `0 error`, `0 warning`) |
 | `npm test` | Menjalankan seluruh suite tes otomatis CI-safe (`node --test` + `supertest`) |
 | `npm run test:watch` | Menjalankan pengujian otomatis dalam mode *watch* |
 
-## Akun Demo Awal (Hasil `npm run seed`)
+## Akun Awal & Akses Demo
 
-| Peran | Username | Kata Sandi Default | Hak Akses |
+| Peran | Username | Pengaturan Kata Sandi | Hak Akses |
 |---|---|---|---|
-| `owner` (Pemilik Usaha) | `yulia` | `LapakSteak123!` *(override via `SEED_OWNER_PASSWORD`)* | Akses penuh seluruh modul (stok, dasbor, kasir, menu/resep, keuangan, AI/XAI, OCR, pengguna) |
-| `staff` (Karyawan) | `budi` | `LapakSteak123!` *(override via `SEED_STAFF_PASSWORD`)* | Seluruh operasional harian (Kasir, Menu/Resep, Bahan, Stok FIFO, Prediksi/XAI, OCR, Keuangan *append-only*, Panduan); manajemen akun `/api/v1/users` tetap `403 Forbidden` (`LOGIN-02`) |
+| `owner` (Pemilik Usaha) | `yulia` | Ditetapkan lewat env `SEED_OWNER_PASSWORD` saat seed | Akses penuh seluruh modul (stok, dasbor, kasir, menu/resep, keuangan, AI/XAI, OCR, pengguna) |
+| `staff` (Karyawan) | `budi` | Ditetapkan lewat env `SEED_STAFF_PASSWORD` saat seed | Seluruh operasional harian (Kasir, Menu/Resep, Bahan, Stok FIFO, Prediksi/XAI, OCR, Keuangan *append-only*, Panduan); manajemen akun `/api/v1/users` tetap `403 Forbidden` (`LOGIN-02`) |
 
-Tidak ada registrasi publik: akun `owner` dibuat via seed, akun `staff` dikelola oleh `owner`.
+> Demi keamanan, repositori publik ini tidak mencantumkan kata sandi, API key, atau kredensial rahasia. Untuk keperluan evaluasi/demo Capstone, kredensial akun demo disediakan melalui kanal terbatas kepada asesor. Tidak ada registrasi publik: akun `owner` dibuat via seed dan akun `staff` dikelola oleh `owner`.
 
 ### Runbook Pemulihan Kata Sandi (CLI Admin)
 
 - **Staf lupa kata sandi:** Diatur ulang langsung oleh `owner` melalui halaman **Pengguna** (`PATCH /api/v1/users/{id}`); backend otomatis mencabut seluruh refresh token aktif staf tersebut.
-- **Pemilik (`owner`) lupa kata sandi (darurat pada deployment gratis `$0`):** Admin/pengembang menjalankan skrip resmi berikut dari lingkungan yang memiliki akses `DATABASE_URL` (skrip meminta input sandi tersembunyi, menolak flag `--password` plaintext, menyimpan hash `bcrypt` cost 10, dan mencabut seluruh sesi aktif dalam 1 transaksi atomik):
+- **Pemilik (`owner`) lupa kata sandi (darurat pada deployment gratis):** Admin/pengembang menjalankan skrip resmi berikut dari lingkungan yang memiliki akses `DATABASE_URL` (skrip meminta input sandi tersembunyi, menolak flag `--password` plaintext, menyimpan hash `bcrypt` cost 10, dan mencabut seluruh sesi aktif dalam 1 transaksi atomik):
 
 ~~~bash
 npm run user:reset-password -- --username=yulia
 ~~~
 
-Setelah login menggunakan sandi sementara, pemilik segera mengganti kata sandi pribadinya lewat halaman **Pengguna**. Kolom `users.email` (`UNIQUE`) sudah disiapkan di ERD v1.3 untuk integrasi OTP Email (*HTTPS Email API + custom domain*) pada versi pasca-MVP.
+Setelah login menggunakan sandi sementara, pemilik segera mengganti kata sandi pribadinya lewat halaman **Pengguna**. Kolom `users.email` (`UNIQUE`) sudah disiapkan di ERD v1.3 untuk integrasi pemulihan lanjutan bila disetujui pada iterasi mendatang.
 
 ## Ringkasan 29 Path OpenAPI & Dokumen Kontrak
 
 | Domain | Path API |
 |---|---|
-| **Infrastruktur & Docs** | `GET /health`, `GET /ready` *(+ `GET /api/v1/docs` Scalar UI & `GET /api/v1/openapi.yaml`)* |
+| **Infrastruktur & Docs** | `GET /health`, `GET /ready` *(+ `GET /api/v1/docs` Scalar UI & `GET /api/v1/openapi.yaml` saat `ENABLE_API_DOCS=true`)* |
 | **Autentikasi & Pengguna** | `POST/PUT/DELETE /api/v1/authentications`, `GET /api/v1/users/me`, `GET/POST /api/v1/users`, `PATCH /api/v1/users/{id}` |
 | **Master Bahan Baku** | `GET/POST /api/v1/ingredients`, `GET/PUT/DELETE /api/v1/ingredients/{id}` |
 | **Stok FIFO & Mutasi** | `GET /api/v1/stocks/batches`, `GET/POST /api/v1/stocks/mutations` |
@@ -106,11 +106,11 @@ Dokumen kontrak publik di repositori:
 
 ## Konfigurasi Environment & Storage
 
-Lihat `.env.example` untuk seluruh daftar variabel konfigurasi (`PORT`, `TRUST_PROXY`, `CORS_ORIGINS`, `DATABASE_URL`, `DIRECT_URL`, `JWT_*`, `INTERNAL_API_KEY`, `AI_*`, `STREAMLIT_DASHBOARD_URL`, `DS_TOKEN_*`, `SUPABASE_*`). **Jangan pernah melakukan commit terhadap file `.env`.**
+Lihat `.env.example` untuk seluruh daftar variabel konfigurasi (`PORT`, `BIND_HOST`, `TRUST_PROXY`, `ENABLE_API_DOCS`, `SERVER_KEEP_ALIVE_TIMEOUT_MS`, `SHUTDOWN_TIMEOUT_MS`, `CORS_ORIGINS`, `DATABASE_URL`, `DIRECT_URL`, `JWT_*`, `INTERNAL_API_KEY`, `AI_*`, `STREAMLIT_DASHBOARD_URL`, `DS_TOKEN_*`, `SUPABASE_*`, `SEED_*_PASSWORD`). **Jangan pernah melakukan commit terhadap file `.env`.**
 
 Untuk fitur unggah foto menu (`POST /api/v1/menus/upload-image`):
 - Buat bucket **public** bernama `menu-images` di Supabase Storage dengan batas `512 KB` dan MIME `image/jpeg, image/png, image/webp` (tanpa policy `INSERT`/`UPDATE`/`DELETE` untuk `anon`/`authenticated`).
-- Server Express mengunggah berkas memakai `SUPABASE_SERVICE_ROLE_KEY` (mendukung key baru `sb_secret_...` maupun legacy `service_role`) dan mengembalikan URL publik permanen (`<= 255` karakter).
+- Server Express mengunggah berkas memakai `SUPABASE_SERVICE_ROLE_KEY` dan mengembalikan URL publik permanen (`<= 255` karakter).
 
 ## Aturan Kolaborasi Git
 

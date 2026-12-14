@@ -9,7 +9,8 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createAuthenticate } = require('../src/middlewares/auth');
 const { signAccessToken } = require('../src/utils/jwt');
-const { DS_TOKEN_AUDIENCE, DS_TOKEN_ISSUER } = require('../src/utils/streamlit');
+const { DS_TOKEN_AUDIENCE, DS_TOKEN_ISSUER, signDsEmbedToken } = require('../src/utils/streamlit');
+const TEST_DS_SECRET = 'test-ds-dedicated-secret-minimum-32-characters-987654';
 const { computeWasteRatePct, formatTopMenuRow } = require('../src/services/dashboard/repositories/dashboardRepository');
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111';
@@ -109,7 +110,7 @@ function createTestContext({
     checkAi,
     checkStreamlit,
     streamlitBaseUrl,
-    dsTokenSecret: process.env.JWT_ACCESS_SECRET,
+    dsTokenSecret: TEST_DS_SECRET,
     dashboardRepository: dashboardRepo,
     authenticateMiddleware,
   });
@@ -249,7 +250,7 @@ describe('Dashboard Endpoints (Phase G & H)', () => {
     assert.equal(parsedUrl.searchParams.get('halaman'), 'ringkasan');
 
     const signedToken = parsedUrl.searchParams.get('token');
-    const decoded = jwt.verify(signedToken, process.env.JWT_ACCESS_SECRET, {
+    const decoded = jwt.verify(signedToken, TEST_DS_SECRET, {
       algorithms: ['HS256'],
       issuer: DS_TOKEN_ISSUER,
       audience: DS_TOKEN_AUDIENCE,
@@ -280,5 +281,16 @@ describe('Dashboard Endpoints (Phase G & H)', () => {
       total_portions: 177,
       total_revenue: '4425000.00',
     });
+  });
+
+  it('AUD-08: signDsEmbedToken refuses signing without dedicated DS_TOKEN_SECRET (no fallback to JWT_ACCESS_SECRET)', () => {
+    assert.throws(
+      () =>
+        signDsEmbedToken({
+          user: { id: OWNER_ID, username: 'yulia', role: 'owner' },
+          secret: '',
+        }),
+      /DS_TOKEN_SECRET wajib dikonfigurasi terpisah/,
+    );
   });
 });

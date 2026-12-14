@@ -72,6 +72,34 @@ describe('Infrastructure & Health Endpoints', () => {
     assert.equal(res.body.code, 'SERVICE_UNAVAILABLE');
   });
 
+  it('GET /ready returns 503 immediately while server is shutting down', async () => {
+    const app = createApp({
+      isShuttingDown: () => true,
+      checkDb: async () => ({ status: 'up' }),
+      checkAi: async () => ({ status: 'up' }),
+    });
+
+    const res = await request(app).get('/ready');
+
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.status, 'fail');
+    assert.equal(res.body.code, 'SERVICE_UNAVAILABLE');
+    assert.equal(res.body.errors[0].status, 'shutting_down');
+  });
+
+  it('disables /api/v1/docs and /openapi.yaml when enableApiDocs is false and sets scoped CSP when enabled', async () => {
+    const disabledApp = createApp({ enableApiDocs: false });
+    const docsOff = await request(disabledApp).get('/api/v1/docs');
+    const yamlOff = await request(disabledApp).get('/api/v1/openapi.yaml');
+    assert.equal(docsOff.statusCode, 404);
+    assert.equal(yamlOff.statusCode, 404);
+
+    const enabledApp = createApp({ enableApiDocs: true });
+    const docsOn = await request(enabledApp).get('/api/v1/docs');
+    assert.equal(docsOn.statusCode, 200);
+    assert.match(docsOn.headers['content-security-policy'] || '', /frame-ancestors 'none'/);
+  });
+
   it('returns 404 JSend fail for unknown routes', async () => {
     const app = createApp();
     const res = await request(app).get('/route-yang-tidak-ada');

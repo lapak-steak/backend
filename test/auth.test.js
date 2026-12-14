@@ -9,7 +9,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const { createLoginRateLimiter } = require('../src/middlewares/rateLimiter');
 
-const TEST_PASSWORD = 'LapakSteak123!';
+const TEST_PASSWORD = 'UnitTestPass#2026!';
 const TEST_PASSWORD_HASH = bcrypt.hashSync(TEST_PASSWORD, 4);
 
 function createFakeAuthRepository() {

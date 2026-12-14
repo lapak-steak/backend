@@ -1,4 +1,4 @@
-﻿const bcrypt = require('bcryptjs');
+const bcrypt = require('bcryptjs');
 const { Client } = require('pg');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
@@ -95,8 +95,13 @@ async function seedDatabase() {
     throw new Error('DIRECT_URL atau DATABASE_URL belum dikonfigurasi pada file .env');
   }
 
-  const ownerPassword = process.env.SEED_OWNER_PASSWORD || 'LapakSteak123!';
-  const staffPassword = process.env.SEED_STAFF_PASSWORD || 'LapakSteak123!';
+  const ownerPassword = String(process.env.SEED_OWNER_PASSWORD || '').trim();
+  const staffPassword = String(process.env.SEED_STAFF_PASSWORD || '').trim();
+  if (ownerPassword.length < 8 || staffPassword.length < 8) {
+    throw new Error(
+      'SEED_OWNER_PASSWORD dan SEED_STAFF_PASSWORD wajib diisi di environment (minimal 8 karakter) sebelum menjalankan seed',
+    );
+  }
 
   const client = new Client({
     connectionString,

@@ -31,11 +31,11 @@ async function checkStreamlitHealth({
 
 function signDsEmbedToken({
   user,
-  secret = env.dsTokenSecret || env.jwtAccessSecret,
+  secret = env.dsTokenSecret,
   ttlSeconds = env.dsTokenTtlSeconds,
 } = {}) {
   if (!secret || secret.length < MIN_SECRET_LENGTH) {
-    throw new Error('DS_TOKEN_SECRET atau JWT_ACCESS_SECRET minimal 32 karakter');
+    throw new Error('DS_TOKEN_SECRET wajib dikonfigurasi terpisah minimal 32 karakter');
   }
 
   const effectiveTtl = Math.max(

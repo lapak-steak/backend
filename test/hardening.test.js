@@ -9,6 +9,11 @@ const { assertProductionConfig } = require('../src/config/productionGuard');
 const { createApiRateLimiter } = require('../src/middlewares/rateLimiter');
 const { menuBodySchema } = require('../src/services/menus/validator/schema');
 
+const STRONG_ACCESS_SECRET = 'ProdAccessSecret#2026!Random9876543210AbCdEf';
+const STRONG_REFRESH_SECRET = 'ProdRefreshSecret#2026!Random0123456789ZyXwVu';
+const STRONG_INTERNAL_KEY = 'ProdInternalApiKey#2026!Random5678901234MnOpQr';
+const STRONG_DS_SECRET = 'ProdDsTokenSecret#2026!Random4321098765GhIjKl';
+
 describe('Production Hardening', () => {
   it('assertProductionConfig lolos di development/test meski env belum lengkap', () => {
     assert.equal(
@@ -23,7 +28,7 @@ describe('Production Hardening', () => {
     );
   });
 
-  it('assertProductionConfig menolak konfigurasi produksi yang lemah atau tidak lengkap', () => {
+  it('assertProductionConfig menolak konfigurasi produksi yang lemah, placeholder, atau localhost', () => {
     assert.throws(
       () =>
         assertProductionConfig({
@@ -36,17 +41,58 @@ describe('Production Hardening', () => {
       /Konfigurasi produksi tidak valid/,
     );
 
-    const sameSecret = 'a'.repeat(40);
     assert.throws(
       () =>
         assertProductionConfig({
           isProduction: true,
           databaseUrl: 'postgresql://user:pass@host:5432/db',
-          jwtAccessSecret: sameSecret,
-          jwtRefreshSecret: sameSecret,
+          jwtAccessSecret: STRONG_ACCESS_SECRET,
+          jwtRefreshSecret: STRONG_ACCESS_SECRET,
           corsOrigins: ['https://lapaksteak.example.com'],
         }),
       /tidak boleh sama/,
+    );
+
+    assert.throws(
+      () =>
+        assertProductionConfig({
+          isProduction: true,
+          databaseUrl: 'postgresql://user:pass@host:5432/db',
+          jwtAccessSecret: 'change_me_min_32_chars_placeholder_value_12345',
+          jwtRefreshSecret: 'a'.repeat(48),
+          corsOrigins: ['http://localhost:5173'],
+        }),
+      /placeholder\/lemah.*HTTPS non-localhost/,
+    );
+  });
+
+  it('assertProductionConfig mewajibkan INTERNAL_API_KEY saat AI aktif dan DS_TOKEN_SECRET terpisah saat Streamlit aktif', () => {
+    assert.throws(
+      () =>
+        assertProductionConfig({
+          isProduction: true,
+          databaseUrl: 'postgresql://user:pass@host:5432/db',
+          jwtAccessSecret: STRONG_ACCESS_SECRET,
+          jwtRefreshSecret: STRONG_REFRESH_SECRET,
+          corsOrigins: ['https://lapaksteak.example.com'],
+          aiServiceUrl: 'https://ai.lapaksteak.example.com',
+          internalApiKey: '',
+        }),
+      /INTERNAL_API_KEY wajib diisi/,
+    );
+
+    assert.throws(
+      () =>
+        assertProductionConfig({
+          isProduction: true,
+          databaseUrl: 'postgresql://user:pass@host:5432/db',
+          jwtAccessSecret: STRONG_ACCESS_SECRET,
+          jwtRefreshSecret: STRONG_REFRESH_SECRET,
+          corsOrigins: ['https://lapaksteak.example.com'],
+          streamlitDashboardUrl: 'https://ds.lapaksteak.example.com',
+          dsTokenSecret: STRONG_ACCESS_SECRET,
+        }),
+      /DS_TOKEN_SECRET tidak boleh sama dengan JWT_ACCESS_SECRET/,
     );
   });
 
@@ -55,9 +101,13 @@ describe('Production Hardening', () => {
       assertProductionConfig({
         isProduction: true,
         databaseUrl: 'postgresql://user:pass@host:5432/db',
-        jwtAccessSecret: 'a'.repeat(48),
-        jwtRefreshSecret: 'b'.repeat(48),
+        jwtAccessSecret: STRONG_ACCESS_SECRET,
+        jwtRefreshSecret: STRONG_REFRESH_SECRET,
         corsOrigins: ['https://lapaksteak.example.com'],
+        aiServiceUrl: 'https://ai.lapaksteak.example.com',
+        internalApiKey: STRONG_INTERNAL_KEY,
+        streamlitDashboardUrl: 'https://ds.lapaksteak.example.com',
+        dsTokenSecret: STRONG_DS_SECRET,
       }),
       true,
     );
@@ -96,7 +146,7 @@ describe('Production Hardening', () => {
       '',
       '/menu/chicken-single.png',
       '/menu/es-teh.webp',
-      'https://gukpnvdflccihhmyexcb.supabase.co/storage/v1/object/public/menu-images/abc.webp',
+      'https://your-project.supabase.co/storage/v1/object/public/menu-images/abc.webp',
     ];
 
     for (const url of validUrls) {
@@ -130,6 +180,7 @@ describe('Production Hardening', () => {
 
   it('global API rate limiter membatasi /api/v1 dengan 429 + Retry-After tanpa memblokir /health', async () => {
     const app = createApp({
+      enableApiDocs: true,
       apiRateLimiter: createApiRateLimiter({ windowMs: 60_000, limit: 2 }),
     });
 

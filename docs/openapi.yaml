@@ -1871,7 +1871,7 @@ paths:
                         type: string
                         format: uri
                         maxLength: 255
-                        example: https://gukpnvdflccihhmyexcb.supabase.co/storage/v1/object/public/menu-images/9a5d3b2c-1e4f-4a7c-9b8d-0c1e2f3a4b5c.webp
+                        example: https://your-project.supabase.co/storage/v1/object/public/menu-images/9a5d3b2c-1e4f-4a7c-9b8d-0c1e2f3a4b5c.webp
                       mime_type:
                         type: string
                         enum: [image/jpeg, image/png, image/webp]

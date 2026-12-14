@@ -28,6 +28,7 @@ function createHealthRouter({
   checkDb = checkDatabaseHealth,
   checkAi = checkAiHealth,
   checkStreamlit = checkStreamlitHealth,
+  isShuttingDown = () => false,
 } = {}) {
   const router = express.Router();
 
@@ -44,6 +45,15 @@ function createHealthRouter({
   });
 
   router.get('/ready', async (_req, res) => {
+    if (typeof isShuttingDown === 'function' && isShuttingDown()) {
+      return sendFail(res, {
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Service is shutting down',
+        errors: [{ component: 'server', status: 'shutting_down' }],
+      });
+    }
+
     const [database, ai, streamlit] = await Promise.all([
       checkDb(),
       checkAi(),

@@ -9,14 +9,35 @@ const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 assertProductionConfig(env);
 
-const app = createApp();
-const server = app.listen(env.port, () => {
-  logger.info({ port: env.port, env: env.nodeEnv }, 'HTTP server listening');
+if (env.isProduction && !env.trustProxy) {
+  logger.warn(
+    'TRUST_PROXY bernilai false di produksi; aktifkan (TRUST_PROXY=true) bila aplikasi berjalan di balik reverse proxy/load balancer agar rate-limiter membaca IP klien asli',
+  );
+}
+
+let isShuttingDown = false;
+
+const app = createApp({
+  isShuttingDown: () => isShuttingDown,
 });
 
-// Hindari 502 acak di balik reverse proxy cloud (Render/ALB idle timeout 60s)
-server.keepAliveTimeout = 65000;
-server.headersTimeout = 66000;
+const server = app.listen(env.port, env.bindHost, () => {
+  logger.info(
+    {
+      host: env.bindHost,
+      port: env.port,
+      env: env.nodeEnv,
+      docsEnabled: env.enableApiDocs,
+      keepAliveTimeoutMs: env.serverKeepAliveTimeoutMs,
+      shutdownTimeoutMs: env.shutdownTimeoutMs,
+    },
+    'HTTP server listening',
+  );
+});
+
+// Nilai keep-alive dapat disesuaikan melalui env sesuai idle timeout proxy/load balancer hosting
+server.keepAliveTimeout = env.serverKeepAliveTimeoutMs;
+server.headersTimeout = env.serverHeadersTimeoutMs;
 
 async function runMaintenanceCleanup() {
   try {
@@ -35,8 +56,6 @@ initialCleanupTimer.unref();
 const periodicCleanupTimer = setInterval(runMaintenanceCleanup, CLEANUP_INTERVAL_MS);
 periodicCleanupTimer.unref();
 
-let isShuttingDown = false;
-
 async function shutdown(signal, exitCode = 0) {
   if (isShuttingDown) return;
   isShuttingDown = true;
@@ -44,12 +63,12 @@ async function shutdown(signal, exitCode = 0) {
   clearTimeout(initialCleanupTimer);
   clearInterval(periodicCleanupTimer);
 
-  logger.info({ signal, exitCode }, 'Graceful shutdown initiated');
+  logger.info({ signal, exitCode, shutdownTimeoutMs: env.shutdownTimeoutMs }, 'Graceful shutdown initiated');
 
   const forceTimer = setTimeout(() => {
     logger.error('Graceful shutdown timed out; forcing exit');
     process.exit(1);
-  }, 10000);
+  }, env.shutdownTimeoutMs);
   forceTimer.unref();
 
   server.close(async (err) => {

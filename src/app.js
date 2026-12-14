@@ -33,6 +33,8 @@ function createApp({
   checkDb,
   checkAi,
   checkStreamlit,
+  isShuttingDown,
+  enableApiDocs,
   authenticationRepository,
   userRepository,
   ingredientRepository,
@@ -68,11 +70,12 @@ function createApp({
   app.use(express.json({ limit: '1mb' }));
   app.use(requestLogger);
 
-  app.use('/', createHealthRouter({ checkDb, checkAi, checkStreamlit }));
+  app.use('/', createHealthRouter({ checkDb, checkAi, checkStreamlit, isShuttingDown }));
   app.use(
     '/api/v1',
     apiRateLimiter || createApiRateLimiter(),
     createApiV1Router({
+      enableApiDocs,
       authenticationRepository,
       userRepository,
       ingredientRepository,
