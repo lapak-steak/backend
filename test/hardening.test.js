@@ -1,7 +1,9 @@
 process.env.LOG_LEVEL = 'silent';
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -596,5 +598,23 @@ describe('Production Hardening', () => {
     assert.equal(formatCents(2500050n), '25000.50');
     assert.equal(formatCents(-5n), '-0.05');
     assert.equal(formatCents(0n), '0.00');
+  });
+
+  it('AUD-10: dokumentasi OpenAPI, README, dan seed bebas kata sandi demo serta project ref Supabase asli', () => {
+    const rootDir = path.resolve(__dirname, '..');
+    const openapiText = fs.readFileSync(path.join(rootDir, 'docs', 'openapi.yaml'), 'utf8');
+    const readmeText = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+    const seedText = fs.readFileSync(path.join(rootDir, 'src', 'database', 'seeds', 'seed.js'), 'utf8');
+
+    assert.match(openapiText, /example:\s+<owner_password>/);
+    assert.match(openapiText, /example:\s+<staff_password>/);
+    assert.doesNotMatch(
+      openapiText,
+      /format:\s*password[\r\n]+(?:[^\r\n]*[\r\n]+){0,3}\s*example:\s*(?!<[a-z0-9_]+>)\S+/i,
+    );
+
+    [openapiText, readmeText, seedText].forEach((content) => {
+      assert.doesNotMatch(content, /https:\/\/[a-z0-9]{20}\.supabase\.co/i);
+    });
   });
 });

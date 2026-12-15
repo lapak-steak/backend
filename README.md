@@ -2,7 +2,7 @@
 
 Backend REST API untuk proyek capstone **Asah 2026 — Tim A26-CS033**, mitra UMKM **Lapak Steak** (Kota Mataram, NTB).
 
-Status saat ini: **Seluruh 31 path OpenAPI + Migrasi `001`–`005` + Hardening Keamanan & Real PostgreSQL 17 CI aktif di `main`** (`npm run lint` 0/0, `107` unit tests + `9` real PostgreSQL 17 integration tests lulus di CI, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
+Status saat ini: **Seluruh 31 path OpenAPI + Migrasi `001`–`005` + Hardening Keamanan & Real PostgreSQL 17 CI aktif di `main`** (`npm run lint` 0/0, `108` unit tests + `9` real PostgreSQL 17 integration tests lulus di CI, *Docker-ready*, `0` kerentanan *high/critical*, serta **0 Security ERROR & 0 Security WARN** pada Supabase Security Advisor).
 
 ## Arsitektur 4 Layanan
 
@@ -86,6 +86,15 @@ npm run user:reset-password -- --username=yulia
 ~~~
 
 Setelah login menggunakan sandi sementara, pemilik segera mengganti kata sandi pribadinya lewat halaman **Pengguna**. Kolom `users.email` (`UNIQUE`) sudah disiapkan di ERD v1.3 untuk integrasi pemulihan lanjutan bila disetujui pada iterasi mendatang.
+
+### Prosedur Rotasi Kata Sandi Akun Demo Sebelum Publikasi & Handover
+
+Jika kata sandi akun demo pernah dipakai selama pengujian atau tercatat di riwayat pengembangan sebelum repositori dibuka menjadi publik, **menghapus baris dokumentasi atau menulis ulang commit saja tidak cukup** — kredensial akun aktif di database wajib dirotasi terlebih dahulu:
+
+1. **Rotasi akun `owner` (`yulia`):** Jalankan `npm run user:reset-password -- --username=yulia` di lingkungan produksi/database target lalu masukkan kata sandi baru yang kuat secara tersembunyi. Skrip menyimpan hash `bcrypt` baru, mengisi `users.password_changed_at = NOW()` (mencabut Access JWT lama seketika dengan `401 TOKEN_REVOKED`), dan mencabut seluruh refresh token aktif dalam satu transaksi atomik.
+2. **Rotasi atau nonaktifkan akun `staff` demo (`budi`):** Ubah kata sandi lewat halaman **Pengguna** (`PATCH /api/v1/users/{id}`) untuk keperluan demo terbatas, atau nonaktifkan (`is_active: false`) sebelum serah terima operasional UMKM (`SEED_MODE=production`).
+3. **Verifikasi pasca-rotasi:** Pastikan login memakai kata sandi lama ditolak (`401 INVALID_CREDENTIALS`), token lama ditolak (`401 TOKEN_REVOKED`), dan login dengan kata sandi baru berhasil (`201 Created`).
+4. **Kredensial layanan internal:** Gunakan nilai `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_API_KEY`, dan `DS_TOKEN_SECRET` produksi acak 256-bit baru yang terpisah dari lingkungan lokal.
 
 ## Ringkasan 31 Path OpenAPI & Dokumen Kontrak
 

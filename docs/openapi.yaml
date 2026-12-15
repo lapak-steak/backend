@@ -156,7 +156,7 @@ paths:
                   type: string
                   format: password
                   minLength: 8
-                  example: LapakSteak2026!
+                  example: <owner_password>
       responses:
         '201':
           description: Login berhasil (LOGIN-01)
@@ -358,7 +358,7 @@ paths:
                   format: password
                   minLength: 8
                   description: Minimal 8 karakter dan tidak boleh sama dengan username
-                  example: StafLapak2026!
+                  example: <staff_password>
                 full_name:
                   type: string
                   minLength: 2
